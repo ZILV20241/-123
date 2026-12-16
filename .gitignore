@@ -32,7 +32,6 @@ yarn-error.log*
 !.dev.vars.example
 .runtime/
 *.pem
-/.openai/
 
 # Generated mobile artifacts and local Android build dependencies
 /*.apk
