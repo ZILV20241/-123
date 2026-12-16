@@ -4,7 +4,9 @@ import { states as steps } from "../../lib/core.js";
 export { steps };
 export const verify = import.meta.env.MODE !== "existing";
 export const departments = ["公关部", "客服部", "研发部"];
-let cursor = 0,
+let since = 0,
+  scan = 0,
+  cursor = 0,
   cache = [],
   generation = 0,
   serial = Promise.resolve(),
@@ -12,7 +14,7 @@ let cursor = 0,
   uid = "";
 function reset() {
   cache = [];
-  cursor = 0;
+  since = scan = cursor = 0;
   generation++;
 }
 async function request(path, body) {
@@ -53,6 +55,9 @@ function normalize(p) {
     ) || "";
   return {
     id: p.id,
+    jump: p.jump,
+    device: p.deviceId,
+    keyword: p.keyword,
     model: p.model || "未识别",
     issue: p.issue || "其他",
     time,
@@ -126,6 +131,11 @@ function normalized(d, rows) {
   }));
   const state = {
     posts,
+    audit: d.audit || [],
+    health: d.health || [],
+    version: d.version,
+    tracked: d.tracked,
+    serverMs: d.serverMs,
     alerts,
     orders,
     rules: d.rules,
@@ -149,33 +159,97 @@ function normalized(d, rows) {
   });
   return state;
 }
-async function load() {
-  const seq = generation;
-  let after = cursor,
-    d,
-    add = [];
-  do {
-    d = await request("console?cursor=" + after);
+async function load(progress) {
+  const seq = generation,
+    start = performance.now();
+  const guard = () => {
     if (seq !== generation) throw Error("登录状态已变化");
+  };
+  let after = cursor,
+    stamp = since,
+    scanFrom = scan,
+    d;
+  let records = new Map(cache.map((p) => [p.id, p]));
+  const add = (rows) => {
+    for (const p of rows) records.set(p.id, normalize(p));
+  };
+  do {
+    d = await request(
+      "console?cursor=" +
+        after +
+        "&view=zero&since=" +
+        stamp +
+        "&scan=" +
+        scanFrom,
+    );
+    guard();
     if (
-      !Array.isArray(d.posts) ||
-      !Array.isArray(d.tickets) ||
-      !Array.isArray(d.alerts) ||
+      ![d.posts, d.tickets, d.alerts].every(Array.isArray) ||
       !Number.isSafeInteger(d.cursor) ||
-      d.cursor < after ||
+      (!d.reset && d.cursor < after) ||
       (d.more && d.cursor === after)
     )
       throw Error("线上接口版本不兼容");
-    add.push(...d.posts.map(normalize));
+    if (d.reset) records.clear();
+    add(d.posts);
+    if (d.version === 5) {
+      stamp = d.since;
+      scanFrom = d.scan || 0;
+      add(d.patches);
+      for (const id of d.removed) records.delete(id);
+      let before = d.before;
+      while (before) {
+        progress?.({ today: d.today, total: d.count, done: records.size });
+        const page = await request("console?view=zero&before=" + before);
+        guard();
+        if (
+          !Number.isSafeInteger(page.before) ||
+          page.before >= before ||
+          page.before < 0
+        )
+          throw Error("历史分页异常");
+        add(page.posts);
+        before = page.before;
+      }
+      if (
+        !d.tracked &&
+        !d.reset &&
+        !d.more &&
+        d.count !== undefined &&
+        records.size !== d.count
+      ) {
+        reset();
+        return load(progress);
+      }
+    }
     after = d.cursor;
   } while (d.more);
-  const rows = cache.concat(add);
+  const rows = Array.from(records.values());
   const data = normalized(d, rows);
+  data.latency = Math.round(performance.now() - start);
   cache = rows;
   cursor = after;
+  since = stamp;
+  scan = scanFrom;
   return { rev: ++revision, data };
 }
+let sandboxEntered = false;
 export async function api(path, x) {
+  if (
+    import.meta.env.MODE === "sandbox" &&
+    ["info", "login", "logout"].includes(path)
+  ) {
+    if (path !== "info") {
+      reset();
+      sandboxEntered = path === "login";
+    }
+    return {
+      auth: sandboxEntered,
+      user: "演示员",
+      role: "admin",
+      verify: true,
+    };
+  }
   if (path === "login") {
     reset();
     return request("auth/login", { username: x.user, password: x.password });
@@ -191,6 +265,7 @@ export async function api(path, x) {
     return {
       auth: info.authenticated,
       user: info.user,
+      role: info.role || "admin",
       verify,
     };
   }
@@ -205,7 +280,7 @@ export async function api(path, x) {
     return { answer: out.result };
   }
   if (path === "state") {
-    serial = serial.catch(() => {}).then(load);
+    serial = serial.catch(() => {}).then(() => load(x));
     return serial;
   }
   throw Error("原系统暂不支持此操作");

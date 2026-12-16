@@ -26,7 +26,7 @@ def config(action, web):
     redir @stoneDefault /scarlet/ 302
 """
     )
-    part = f"""# SCARLET-3 {action}
+    part = f"""# SCARLET-5 {action}
     {cutover}
     redir /scarlet /scarlet/ 308
     handle_path /scarlet/* {{
@@ -62,17 +62,19 @@ def main():
     cur = old[old.index(prefix) : old.index(suffix) + len(suffix)]
     norm = lambda s: re.sub(r"[ \t]+", " ", s.strip())
     static = "/srv/stone-scarlet"
-    dest = lambda action: static + "/v3/" + action
+    dest = lambda action: static + "/v5/" + action
     valid = [
         base,
         config("verify", dest("verify")),
         config("activate", dest("activate")),
     ]
-    if not any(norm(cur) == norm(x) for x in valid):
+    legacy = [config(a, static + "/v3/" + a).replace("# SCARLET-5", "# SCARLET-3")
+              for a in ("verify", "activate")]
+    if not any(norm(cur) == norm(x) for x in valid + legacy):
         sys.exit(
             "现有 Caddy 区块与仓库或本工具生成的版本不一致。请保留原认证、头部和其他定制路由，人工合并。未改动。"
         )
-    if a.action == "activate" and norm(cur) == norm(base):
+    if a.action == "activate" and not any(norm(cur) == norm(x) for x in valid[1:]):
         sys.exit("尚未安装只读验收入口，请先执行 verify")
     new = old.replace(cur, config(a.action, dest(a.action)))
     print("操作", a.action, "配置文件", path)

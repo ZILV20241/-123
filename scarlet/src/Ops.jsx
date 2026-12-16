@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import { fmt, label, levels, aggregate, day, hour, pct } from "./domain";
 import { by, score, summary, neg, delta, recent } from "./insights";
-import Globe from "./Globe";
+import Planet from "./Planet";
 export function Speak({ text, notify }) {
   const [playing, play] = useState(false);
   useEffect(
@@ -391,7 +391,8 @@ export function Cockpit({ ctx }) {
       <div className="wallhead">
         <div>
           <small className="mono">
-            STONE RADAR　 /　{info.verify ? "只读验收" : "监测数据"}
+            STONE RADAR　 /　
+            {info.preview ? "模拟分布" : info.verify ? "只读验收" : "监测数据"}
           </small>
           <h1>
             石头科技　<span>舆情驾驶舱</span>
@@ -459,7 +460,7 @@ export function Cockpit({ ctx }) {
             {meters(s.bad, open).slice(0, 5)}
           </section>
         </div>
-        <Globe rows={s.current} open={open} />
+        <Planet ctx={ctx} />
         <div className="stack">
           <section>
             <H title="未解除预警">
@@ -474,7 +475,7 @@ export function Cockpit({ ctx }) {
                 <button
                   key={a.id}
                   className="watch"
-                  onClick={() => open("event", a.key)}
+                  onClick={() => ctx.war(a.key)}
                 >
                   <small className={"badge c" + a.level}>
                     {levels[a.level]}
@@ -494,9 +495,7 @@ export function Cockpit({ ctx }) {
         </div>
       </div>
       <section className="feed">
-        <H
-          title={["最新入库内容（按发布时间）", "负面提及", "高赞内容"][index]}
-        />
+        <H title={["最新入库内容", "负面提及", "高赞内容"][index]} />
         <div>
           {list.map((p) => (
             <button key={p.id} onClick={() => open("post", p)}>

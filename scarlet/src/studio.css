@@ -1,0 +1,846 @@
+:root {
+  --surface: #15161d;
+  --edge: #343640;
+  --subtle: #aeb1c1;
+  --base: #090a0e;
+  --ink: #f6f6fa;
+  --tint: color-mix(in srgb, var(--red) 11%, transparent);
+  --hot: color-mix(in srgb, var(--red) 75%, #4b0711);
+}
+:root[data-skin="1"] {
+  --base: #040e1b;
+  --surface: #0c1c2d;
+  --edge: #244263;
+  --hot: #0b65af;
+  --subtle: #96bdd7;
+}
+:root[data-skin="2"] {
+  color-scheme: light;
+  --base: #e9edf5;
+  --surface: #fcfdff;
+  --edge: #cdd7e6;
+  --hot: #1f68cd;
+  --ink: #172944;
+  --subtle: #546a86;
+  --gray: #50647b;
+  --line: #ccd6e5;
+}
+:root[data-skin="3"] {
+  --base: #0e0819;
+  --surface: #1b142e;
+  --edge: #423059;
+  --hot: #7742c0;
+  --subtle: #c4b9d5;
+}
+:root[data-skin="4"] {
+  --base: #0c0c0d;
+  --surface: #191918;
+  --edge: #43392c;
+  --hot: #846026;
+  --subtle: #c2b69b;
+}
+:root:not([data-skin="0"]) .shell {
+  background:
+    radial-gradient(ellipse at top left, var(--tint), transparent 65%),
+    var(--base);
+  color: var(--ink);
+}
+:root:not([data-skin="0"])
+  :is(
+    .panel,
+    .menu,
+    dialog,
+    header,
+    .wall,
+    .wall section,
+    .wallstats,
+    .wallstats > div,
+    .znav
+  ) {
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--edge);
+}
+:root:not([data-skin="0"]) :is(.art, .brand img, .source .badge, .login .rain) {
+  filter: hue-rotate(var(--hue));
+}
+:root:not([data-skin="0"]) :is(.panel, .wall section)::before {
+  background: var(--red);
+}
+:root:not([data-skin="0"]) :is(.primary, nav .on, .hot) {
+  background: linear-gradient(
+    112deg,
+    var(--hot),
+    color-mix(in srgb, var(--hot), #000 32%)
+  );
+  color: white;
+  border-color: var(--red);
+  box-shadow: inset 0 -2px var(--red);
+}
+:root:not([data-skin="0"]) .shell .red,
+:root:not([data-skin="0"]) .wall h1 span {
+  color: var(--red);
+}
+:root[data-skin="2"]
+  .shell
+  :is(
+    h1,
+    h2,
+    h3,
+    p,
+    strong,
+    b,
+    td,
+    th,
+    pre,
+    em,
+    small,
+    li,
+    .brand,
+    .title,
+    .zero,
+    .metric,
+    .btn,
+    .sel,
+    .value,
+    .headline,
+    label,
+    .tag,
+    .tools,
+    .metrics span,
+    .moodbody span,
+    .bar,
+    .wallhead,
+    .stream,
+    nav button:not(.on),
+    .text,
+    .donut,
+    .meter,
+    .snippet,
+    .watch,
+    .feed button,
+    .profile,
+    .linkrow,
+    .summary,
+    .kpi
+  ) {
+  color: var(--ink);
+}
+:root[data-skin="2"]
+  .shell
+  :is(
+    input,
+    select,
+    textarea,
+    button:not(
+      .on,
+      .hot,
+      .primary,
+      .alarm,
+      .live,
+      .text,
+      .zbar,
+      .stream,
+      .watch,
+      .meter
+    ),
+    .btn,
+    .snippet,
+    pre,
+    .donut:after,
+    .feed,
+    .tag,
+    .bar th,
+    .matrix th,
+    .table th,
+    .moodbody button,
+    .score:after,
+    .summary,
+    .profile,
+    .avatar,
+    .search
+  ) {
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--edge);
+}
+:root[data-skin="2"]
+  .shell
+  :is(.muted, .trend text, .headline small, .panel small) {
+  color: var(--subtle);
+  fill: var(--subtle);
+}
+:root[data-skin="2"]
+  .shell
+  :is(.znav .zactive, nav button.on, .primary, .alarm, .hot) {
+  color: white;
+}
+:root[data-skin="2"]
+  .shell
+  aside
+  :is(b, strong, p, .zero, small, .btn, button) {
+  color: white;
+}
+:root[data-skin="2"] .shell aside button:not(.primary) {
+  background: #111a2c;
+}
+:root[data-skin="2"] .shell :is(.wall, .wallgrid, .wallstats) {
+  background: var(--base);
+}
+:root[data-skin="2"] .shell .orb {
+  background: #091322;
+  border-radius: 8px;
+  overflow: hidden;
+}
+:root[data-skin="2"] .shell .orb :is(button, small) {
+  color: white;
+}
+:root[data-skin="2"] .shell .matrix .picked {
+  color: white;
+}
+:root[data-skin="2"] .shell .orb button {
+  background: #111c32;
+}
+:root[data-skin="2"] .shell .hist button {
+  background: #a9b8cd;
+}
+:root[data-skin="2"] .shell .primary :is(b, span) {
+  color: white;
+}
+:root[data-skin="2"] .shell .menu {
+  box-shadow: 0 8px 42px #27497120;
+}
+.shell header {
+  gap: 8px;
+}
+.shell header nav {
+  gap: clamp(1px, 0.35vw, 9px);
+  min-width: 0;
+}
+.shell header nav button {
+  padding-inline: clamp(10px, 1.02vw, 28px);
+  font-size: clamp(13px, 1.04vw, 19px);
+  gap: 6px;
+}
+.shell .tools {
+  gap: clamp(10px, 1.1vw, 21px);
+}
+.shell .menu {
+  max-height: 80svh;
+  overflow-y: auto;
+}
+.shell header nav button.launch:not(.on) {
+  color: var(--red);
+}
+@media (min-width: 831px) and (max-width: 1260px) {
+  .shell header nav button svg {
+    display: none;
+  }
+  .shell header nav button {
+    padding: 0 10px;
+  }
+  .tools button:last-child span:nth-child(2) {
+    display: none;
+  }
+  .shell .brand img {
+    width: 44px;
+  }
+  .shell .brand {
+    font-size: 21px;
+  }
+}
+@media (min-width: 831px) and (max-width: 990px) {
+  .shell header nav {
+    overflow: auto;
+  }
+  .shell header nav button {
+    padding: 0 8px;
+  }
+  .shell .tools {
+    gap: 8px;
+  }
+}
+@media (min-width: 831px) {
+  .overview {
+    grid-template-rows: minmax(58px, 8fr) var(--rows);
+  }
+}
+.overview > .metrics {
+  order: var(--o-metrics);
+}
+.overview > .plots {
+  order: var(--o-plots);
+}
+.overview > .heat {
+  order: var(--o-heat);
+}
+.overview > .ticker {
+  order: var(--o-ticker);
+}
+button.live {
+  min-height: 29px;
+  font: 600 12px/1.2 inherit;
+  letter-spacing: 0.07em;
+  border-color: currentColor;
+}
+.live[data-state="系统正常"] {
+  color: #7cdecc;
+}
+.live[data-state="风险关注"] {
+  color: #ffd189;
+}
+.live[data-state="高危预警"] {
+  color: #ff855e;
+}
+.live[data-state="数据分析"] {
+  color: #8edfff;
+}
+.shell aside:has([data-state="风险关注"]) .earLight {
+  background: radial-gradient(ellipse, #ffa200bc, transparent 70%);
+}
+.shell aside:has([data-state="系统正常"]) .earLight {
+  background: radial-gradient(ellipse, #71dedeb0, transparent 70%);
+}
+.shell aside:has([data-state="数据分析"]) .earLight {
+  background: radial-gradient(ellipse, #278cffba, transparent 70%);
+}
+.znav,
+.zheading,
+.zorder,
+.zbar,
+.quick button,
+.skins button,
+.healthline,
+.reviewrow {
+  display: flex;
+  align-items: center;
+}
+.studio {
+  max-width: 1660px;
+  margin: auto;
+  padding-top: var(--gap);
+  gap: clamp(15px, 1.45vw, 26px);
+}
+.znav {
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  overflow-x: auto;
+  padding: 6px;
+  gap: 4px;
+  border-radius: 7px;
+  scrollbar-width: thin;
+}
+.znav button {
+  flex: 1;
+  padding: 7px 12px;
+  background: transparent;
+  border: 0;
+  color: var(--subtle);
+  font-weight: 600;
+}
+.znav .zactive,
+.znav button:hover {
+  color: var(--ink);
+  background: var(--tint);
+  box-shadow: inset 0 -2px var(--red);
+}
+.znav button svg,
+.zheading .mono,
+.incident .mono,
+.zorder b,
+.warm .mono {
+  color: var(--red);
+}
+.zheading small,
+.incident .mono,
+.warm .mono {
+  letter-spacing: 0.18em;
+  font: bold 14px var(--display);
+}
+.zheading h1,
+.incident h1 {
+  font-weight: 850;
+  font-size: clamp(23px, 2vw, 38px);
+  margin: 2px 0 0;
+}
+.zcols,
+.zkpis,
+.skins {
+  display: grid;
+  gap: var(--gap);
+  align-items: start;
+  min-width: 0;
+}
+.zcols {
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+}
+.studio .panel,
+.healthline,
+.warm,
+.zorder {
+  padding: clamp(16px, 1.4vw, 27px);
+  min-width: 0;
+}
+.studio h3,
+.healthline p {
+  margin: 0;
+}
+.studio .bar,
+.nativeplan .bar,
+.studio .stack,
+.studio .panel {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.studio .bar label {
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.studio :is(input, select),
+.nativeplan input {
+  max-width: 100%;
+  min-width: 0;
+}
+.studio h3 {
+  font-size: 17px;
+}
+.zkpis {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+}
+.zkpis > div,
+.zorder,
+.healthline {
+  display: grid;
+  gap: 4px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.zkpis > div {
+  padding: clamp(13px, 1.5vw, 26px);
+  position: relative;
+  background:
+    linear-gradient(118deg, var(--tint), transparent 62%), var(--surface);
+}
+.zkpis > div::before {
+  content: "";
+  background: var(--red);
+  position: absolute;
+  left: 0;
+  top: 20px;
+  width: 2px;
+  height: 18px;
+}
+.zkpis b {
+  font:
+    bold clamp(21px, 2vw, 36px)/1.35 var(--display),
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+.studio small,
+.healthline small {
+  color: var(--subtle);
+  font-size: 13px;
+}
+.stack .zbar,
+.quick button,
+.stack .stream {
+  background: none;
+  color: inherit;
+  border: 0;
+  border-bottom: 1px solid var(--edge);
+  justify-content: space-between;
+  white-space: normal;
+  text-align: left;
+  border-radius: 0;
+  min-width: 0;
+  padding: 11px 4px;
+  max-width: 100%;
+}
+.quick button {
+  width: 100%;
+}
+.quick span,
+.stream span {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+.quick svg {
+  flex-shrink: 0;
+}
+.quick input {
+  width: 100%;
+}
+.stack .stream {
+  display: grid;
+  gap: 6px;
+  justify-content: stretch;
+  font-weight: 400;
+  line-height: 1.65;
+}
+.stack .stream:hover,
+.quick button:hover,
+.stack .zbar:hover {
+  background: var(--tint);
+}
+.stack .stream .red {
+  color: var(--red);
+}
+.zbar > span {
+  width: 32%;
+  overflow-wrap: anywhere;
+}
+.zbar > i {
+  flex: 1;
+  height: 8px;
+  background: #8791a625;
+  border-radius: 2px;
+  overflow: hidden;
+}
+.zbar i i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--hot), var(--red));
+  transition: width 0.4s;
+}
+.zbar b {
+  width: 12%;
+  text-align: right;
+}
+.studio .incident {
+  background:
+    radial-gradient(ellipse at right, var(--tint), transparent 72%),
+    var(--surface);
+  border-left: 3px solid var(--red);
+}
+.hist {
+  height: 128px;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+}
+.hist button,
+.hist > i {
+  display: flex;
+  align-items: end;
+  flex: 1;
+  min-height: 2px;
+  background: #566282;
+  padding: 0;
+  border: 0;
+  border-radius: 1px;
+}
+.hist button i {
+  width: 100%;
+  background: var(--red);
+}
+.hist button:hover {
+  filter: brightness(1.3);
+}
+.hist.mini {
+  height: 42px;
+  gap: 3px;
+}
+.hist.mini > i {
+  background: var(--red);
+}
+.links {
+  width: 100%;
+  height: auto;
+  min-height: 130px;
+}
+.reviewrow {
+  gap: 12px;
+}
+.reviewrow .stream {
+  flex: 1;
+}
+.zorder {
+  display: flex;
+  cursor: move;
+  gap: 10px;
+  padding: 9px 12px;
+}
+.healthline {
+  grid-template-columns: 1.5fr 1fr 1fr 1.3fr;
+  align-items: center;
+}
+.skins {
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+}
+.skins button {
+  gap: 8px;
+  min-height: 52px;
+}
+.skins i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  box-shadow: 0 0 14px var(--tint);
+}
+.studio .copy {
+  white-space: pre-wrap;
+  font: inherit;
+  line-height: 2;
+  overflow-wrap: anywhere;
+}
+.warm {
+  max-width: 920px;
+  margin: 17vh auto;
+}
+.warm progress {
+  width: 100%;
+  accent-color: var(--red);
+}
+.dialog::backdrop,
+dialog::backdrop {
+  backdrop-filter: blur(5px);
+}
+@media (max-width: 830px) {
+  .overview {
+    grid-template-rows: auto;
+    grid-auto-rows: auto;
+  }
+  .overview .metrics {
+    min-height: 94px;
+  }
+  .overview .ticker {
+    min-height: 50px;
+  }
+  .zcols {
+    grid-template-columns: 100%;
+  }
+  .zkpis,
+  .healthline {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .zheading {
+    gap: 8px;
+  }
+  .studio .panel {
+    padding: 14px;
+  }
+  .zheading button {
+    padding: 0 9px;
+  }
+  .stack .stream {
+    font-size: 14px;
+  }
+  .reviewrow {
+    display: grid;
+    grid-template-columns: auto 1fr;
+  }
+  .reviewrow select {
+    grid-column: 2;
+  }
+  .studio .znav {
+    margin-inline: -3px;
+  }
+  .hist {
+    gap: 2px;
+  }
+  .zorder {
+    gap: 6px;
+    padding: 5px 8px;
+  }
+  .zorder button {
+    padding: 0 10px;
+  }
+  .zorder b {
+    display: none;
+  }
+  .zheading .mono {
+    font-size: 11px;
+  }
+  .studio .bar {
+    gap: 7px;
+  }
+  .zheading h1 {
+    font-size: 22px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .studio,
+  .panel.metrics strong,
+  .warm {
+    animation: arrive 0.38s ease-out both;
+  }
+  @keyframes arrive {
+    from {
+      opacity: 0;
+      transform: translateY(5px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  .metrics .spark polyline {
+    stroke-dasharray: 400;
+    animation: trace 0.95s both;
+  }
+  @keyframes trace {
+    from {
+      stroke-dashoffset: 400;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+  .panel {
+    transition:
+      border-color 0.28s,
+      box-shadow 0.28s;
+  }
+  .panel:hover {
+    border-color: color-mix(in srgb, var(--red) 38%, var(--edge));
+  }
+}
+.planethost {
+  min-width: 0;
+  position: relative;
+  align-content: center;
+}
+.planethost canvas {
+  aspect-ratio: 1;
+  display: block;
+}
+.planetmode {
+  position: absolute;
+  top: 0.2em;
+  right: 0.4em;
+  background: #0a101dc2;
+  color: #c4cbd7;
+  padding: 0.3em 0.8em;
+}
+.orbit svg {
+  width: min(37vw, 54vh);
+  max-width: 100%;
+  overflow: visible;
+}
+.orbit svg g,
+.orbit svg path {
+  cursor: pointer;
+}
+.orbit svg g:hover text {
+  fill: var(--red);
+}
+.orbit svg path:hover {
+  opacity: 1;
+  stroke: #fff;
+}
+.orbit small {
+  font-size: 0.86em;
+}
+@media (max-width: 946px) {
+  .orbit svg {
+    width: 88vw;
+  }
+}
+
+.shell header .tools,
+.shell header > .text {
+  flex-shrink: 0;
+}
+.shell header nav {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.shell header nav button {
+  flex: none;
+}
+.shell .brief button.zero {
+  width: 100%;
+  padding: 0;
+  background: none;
+  border: 0;
+  font: italic 800 clamp(40px, 3.6vw, 76px)/1 var(--display);
+  justify-content: flex-start;
+  border-radius: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--red) 55%, transparent);
+  padding-bottom: 12px;
+}
+:root[data-skin="2"] .shell .brief :is(.zero, strong, p, b, .zero b),
+:root[data-skin="2"] .shell .toast,
+:root[data-skin="2"] .shell .tip,
+:root[data-skin="2"] .shell .tip b {
+  color: #fff;
+}
+:root[data-skin="2"] .shell .brief .zero {
+  background: none;
+}
+:root[data-skin="2"] .shell .donut > div {
+  background: var(--surface);
+}
+:root[data-skin="2"] .shell .plot small {
+  color: var(--subtle);
+}
+:root[data-skin="2"] .shell .znav button.zactive {
+  color: white;
+  background: var(--hot);
+}
+:root[data-skin="2"] .shell .znav button.zactive svg {
+  color: white;
+}
+:root[data-skin="2"] .shell .matrix th {
+  border-color: var(--edge);
+}
+@media (min-width: 991px) and (max-width: 1350px) {
+  .shell header nav button {
+    padding-inline: 12px;
+  }
+  .shell header .tools {
+    gap: 9px;
+  }
+  .shell header nav button svg {
+    display: none;
+  }
+}
+@media (max-width: 830px) {
+  .shell header nav button {
+    padding-inline: 14px;
+  }
+}
+.zcover {
+  height: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px;
+}
+.zcover img {
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+:root {
+  --secondary: #94d6ff;
+}
+:root[data-skin="1"] {
+  --secondary: #61e3bd;
+}
+:root[data-skin="2"] {
+  --secondary: #008676;
+}
+:root[data-skin="2"] .shell .tick {
+  color: var(--subtle);
+}
+:root[data-skin="2"] .shell .brief .zero b {
+  color: #72c8ff;
+}
+:root[data-skin="2"] .shell .metrics button:last-child strong {
+  color: #c31536;
+}
+:root[data-skin="2"] .shell .live {
+  color: white;
+}
+.legend span + span:before {
+  background: var(--secondary);
+}

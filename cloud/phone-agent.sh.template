@@ -43,8 +43,23 @@ send_json() {
 
 log "AGENT_STARTED device=$DEVICE_ID"
 
+# Report only aggregate battery status when the Android service exposes it.
+battery_health() {
+  dumpsys battery 2>/dev/null | awk '
+    $1=="level:" && $2 ~ /^[0-9]+$/ {level=$2; valid=1}
+    $1=="scale:" && $2 ~ /^[0-9]+$/ {scale=$2}
+    $1=="temperature:" && $2 ~ /^-?[0-9]+$/ {temp=$2; has_temp=1}
+    END {
+      if (valid && scale>0 && level<=scale) {
+        printf ",\"telemetry\":{\"battery\":%d", 100*level/scale
+        if (has_temp && temp>=-500 && temp<=1100) printf ",\"temperature\":%.1f", temp/10
+        printf "}"
+      }
+    }'
+}
+
 while true; do
-  heartbeat=$(printf '{"deviceId":"%s","task":"手机直连腾讯云","items":[]}' "$DEVICE_ID")
+  heartbeat=$(printf '{"deviceId":"%s","task":"手机直连腾讯云","items":[]%s}' "$DEVICE_ID" "$(battery_health)")
   send_json "$heartbeat" || true
 
   if [ -f "$DATA_FILE" ]; then

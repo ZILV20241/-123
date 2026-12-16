@@ -531,6 +531,25 @@ public class AgentService extends Service {
     private JSONObject postItems(JSONArray items, String task, String ackCommand) throws Exception {
         JSONObject body = new JSONObject();
         body.put("deviceId", AgentConfig.DEVICE_ID);
+        // Coarse health only. No carrier, SSID or location identifiers.
+        try {
+            JSONObject health = new JSONObject();
+            android.content.Intent battery = registerReceiver(null, new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+            if (battery != null) {
+                int level = battery.getIntExtra("level", -1), scale = battery.getIntExtra("scale", -1);
+                if (level >= 0 && scale > 0 && level <= scale) health.put("battery", level * 100 / scale);
+                int temperature = battery.getIntExtra("temperature", -9999);
+                if (temperature >= -500 && temperature <= 1100) health.put("temperature", temperature / 10.0);
+            }
+            android.net.ConnectivityManager manager = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            android.net.NetworkInfo net = manager.getActiveNetworkInfo();
+            health.put("network", net == null || !net.isConnected() ? "offline" :
+                net.getType() == android.net.ConnectivityManager.TYPE_WIFI ? "wifi" :
+                net.getType() == android.net.ConnectivityManager.TYPE_MOBILE ? "mobile" : "other");
+            body.put("telemetry", health);
+        } catch (Exception ignored) {
+            // A missing sensor must not interrupt collection.
+        }
         if (task != null && !task.isEmpty()) body.put("task", task);
         if (ackCommand != null && !ackCommand.isEmpty()) body.put("ackCommand", ackCommand);
         body.put("items", items);

@@ -1,12 +1,13 @@
+import { DeviceHealth } from "./Studio";
 import React, { useState, useEffect } from "react";
-import { send, steps, departments, verify } from "./api";
+import { send, steps, departments } from "./api";
 import { fmt, levels } from "./domain";
 import { ChevronRight } from "lucide-react";
 function NativeSave({ ctx, op, value, children, disabled, after }) {
   const [busy, set] = useState(false);
   return (
     <button
-      disabled={disabled || busy || verify}
+      disabled={disabled || busy || ctx.info.manageDisabled}
       onClick={async () => {
         set(true);
         try {
@@ -40,7 +41,7 @@ export function NativeDevices({ ctx }) {
     edit(rows.map((k, j) => (j === i ? { ...k, ...p } : k)));
   }
   async function save() {
-    if (verify || saving || orig !== base) return;
+    if (ctx.info.manageDisabled || saving || orig !== base) return;
     if (
       !rows.length ||
       rows.length > 20 ||
@@ -83,7 +84,7 @@ export function NativeDevices({ ctx }) {
       <div className="headline">
         <h1>采集管理</h1>
         <span className="space" />
-        <a href="/?classic=1">原版设备管理</a>
+        {!ctx.info.preview && <a href="/?classic=1">原版设备管理</a>}
       </div>
       <section className="panel">
         <h3>关键词轮次采集</h3>
@@ -93,7 +94,10 @@ export function NativeDevices({ ctx }) {
             save();
           }}
         >
-          <fieldset disabled={verify || saving} className="nativeplan">
+          <fieldset
+            disabled={ctx.info.manageDisabled || saving}
+            className="nativeplan"
+          >
             <div className="bar">
               {["间隔（分钟）", "开始（时）", "结束（时）"].map((t, i) => (
                 <label key={t}>
@@ -243,6 +247,7 @@ export function NativeDevices({ ctx }) {
           {d.ai ? "已配置" : "未配置"}。
         </p>
       </div>
+      <DeviceHealth ctx={ctx} />
       <Maintenance ctx={ctx} />
     </div>
   );
@@ -262,7 +267,7 @@ export function NativeTickets({ ctx }) {
       <div className="headline">
         <h1>预警与工单</h1>
         <span className="space" />
-        <a href="/?classic=1">原版处置表</a>
+        {!ctx.info.preview && <a href="/?classic=1">原版处置表</a>}
       </div>
       <div className="bar">
         {["预警列表", "工单处置", "规则配置"].map((n, i) => (
@@ -341,7 +346,7 @@ function NativeRules({ ctx }) {
     setBaseline(latest);
   };
   return (
-    <div className="panel">
+    <fieldset className="panel" disabled={ctx.info.manageDisabled}>
       <h3>原站风险分级</h3>
       {["big", "burst", "word"].map((k, i) => (
         <div className="bar" key={k}>
@@ -404,7 +409,7 @@ function NativeRules({ ctx }) {
       >
         保存规则
       </NativeSave>
-    </div>
+    </fieldset>
   );
 }
 export function NativeForm({ ctx, item }) {
@@ -454,7 +459,7 @@ export function NativeForm({ ctx, item }) {
           <p>{h.note}</p>
         </div>
       ))}
-      {next < 4 && !verify && (
+      {next < 4 && !ctx.info.verify && (
         <>
           <label>
             责任部门
@@ -501,7 +506,12 @@ function Maintenance({ ctx }) {
   const [selected, choose] = useState("");
   const current = d.devices.find((m) => m.id === selected);
   async function submit(op, value, prompt) {
-    if (verify || pending || secret || (prompt && !window.confirm(prompt)))
+    if (
+      ctx.info.manageDisabled ||
+      pending ||
+      secret ||
+      (prompt && !window.confirm(prompt))
+    )
       return;
     setPending(true);
     setResult("");
@@ -557,7 +567,7 @@ function Maintenance({ ctx }) {
       )}
       <fieldset
         className="nativeplan stack"
-        disabled={verify || pending || !!secret}
+        disabled={ctx.info.manageDisabled || pending || !!secret}
       >
         <div className="bar">
           <label>

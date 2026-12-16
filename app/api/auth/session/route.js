@@ -7,7 +7,7 @@ export async function GET(request) {
   }
   const session = await readSession(request, env)
   return Response.json(
-    {authenticated: !!session, user: session?.sub || null},
+    {authenticated: !!session, user: session?.sub || null, role: session?.role || null},
     {headers: {"Cache-Control": "no-store"}},
   )
 }

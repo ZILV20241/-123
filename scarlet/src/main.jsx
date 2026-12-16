@@ -69,6 +69,20 @@ import "@fontsource/barlow-condensed/latin-700.css";
 import "@fontsource/barlow-condensed/latin-800-italic.css";
 import "./style.css";
 import "./v3.css";
+import { Studio, Quick, Warm, read, useSetting, skins, chime } from "./Studio";
+import { risks } from "./analysis";
+import { PanelsTopLeft, FileText, Palette, Settings2 } from "lucide-react";
+import "./studio.css";
+const preview = import.meta.env.MODE === "sandbox";
+const applySkin = (i) => {
+  if (!Number.isInteger(i) || !skins[i]) i = 0;
+  const root = document.documentElement;
+  root.dataset.skin = String(i);
+  root.style.setProperty("--red", skins[i][1]);
+  root.style.setProperty("--hue", skins[i][2] + "deg");
+};
+applySkin(read("skin", 0));
+
 const CT = createContext(null),
   useRadar = () => useContext(CT);
 const tabs = [
@@ -98,6 +112,12 @@ const routes = [
   "quality",
   "cockpit",
   "pulse",
+  "live",
+  "incident",
+  "intelligence",
+  "reports",
+  "settings",
+  "review",
 ];
 const ranges = ["今日", "近 24 小时", "近 7 天", "近 14 天", "全部时间"];
 const colors = ["#65dec1", "#adb6c6", "#ff344b"];
@@ -141,9 +161,9 @@ function putStore(storage, key, value) {
     /* Browser storage can be disabled. */
   }
 }
-function readMarks() {
+function readMarks(user) {
   try {
-    const m = JSON.parse(readStore("localStorage", "marks", "[]"));
+    const m = JSON.parse(readStore("localStorage", "marks:" + user, "[]"));
     return Array.isArray(m) ? m : [];
   } catch {
     return [];
@@ -206,7 +226,11 @@ function Login({ init }) {
     busy(true);
     error("");
     try {
-      await api("login", Object.fromEntries(new FormData(e.currentTarget)));
+      chime();
+      await api(
+        "login",
+        preview ? {} : Object.fromEntries(new FormData(e.currentTarget)),
+      );
       const next = await init();
       if (!next?.auth)
         error("登录会话没有保存，请使用 HTTPS 并允许本站 Cookie。");
@@ -230,58 +254,75 @@ function Login({ init }) {
       </header>
       <section>
         <div className="kicker">
-          <i /> STONE RADAR &nbsp; / &nbsp; 03
+          <i /> STONE RADAR &nbsp; / &nbsp; 05
         </div>
         <h1>
           舆情监测<span>工作台</span>
         </h1>
         <p>
           石头科技 &nbsp; / &nbsp;
-          {verify ? "原站账号 · 只读验收" : "私有工作空间"}
+          {preview
+            ? "合成数据 · 个人预览"
+            : verify
+              ? "原站账号 · 只读验收"
+              : "私有工作空间"}
         </p>
-        <form onSubmit={(e) => login(e)}>
-          <label>
-            账号
-            <div className="field">
-              <UserRound />
-              <input
-                required
-                name="user"
-                autoComplete="username"
-                placeholder="请输入账号"
-              />
-            </div>
-          </label>
-          <label>
-            密码
-            <div className="field">
-              <LockKeyhole />
-              <input
-                name="password"
-                required
-                autoComplete="current-password"
-                type={visible ? "text" : "password"}
-                placeholder="请输入密码"
-              />
-              <button
-                type="button"
-                aria-label="显示或隐藏密码"
-                onClick={() => eye(!visible)}
-              >
-                {visible ? <EyeOff /> : <Eye />}
-              </button>
-            </div>
-          </label>
-          {err && <div role="alert">{err}</div>}
-          <button className="primary enter" disabled={loading}>
-            {loading ? "正在验证…" : "进入工作台"} <ArrowRight />
-          </button>
-        </form>
+        {preview ? (
+          <div className="stack">
+            <button
+              className="primary enter"
+              disabled={loading}
+              onClick={login}
+            >
+              一键进入演示 <ArrowRight />
+            </button>
+            {err && <p role="alert">{err}</p>}
+          </div>
+        ) : (
+          <form onSubmit={(e) => login(e)}>
+            <label>
+              账号
+              <div className="field">
+                <UserRound />
+                <input
+                  required
+                  name="user"
+                  autoComplete="username"
+                  placeholder="请输入账号"
+                />
+              </div>
+            </label>
+            <label>
+              密码
+              <div className="field">
+                <LockKeyhole />
+                <input
+                  name="password"
+                  required
+                  autoComplete="current-password"
+                  type={visible ? "text" : "password"}
+                  placeholder="请输入密码"
+                />
+                <button
+                  type="button"
+                  aria-label="显示或隐藏密码"
+                  onClick={() => eye(!visible)}
+                >
+                  {visible ? <EyeOff /> : <Eye />}
+                </button>
+              </div>
+            </label>
+            {err && <div role="alert">{err}</div>}
+            <button className="primary enter" disabled={loading}>
+              {loading ? "正在验证…" : "进入工作台"} <ArrowRight />
+            </button>
+          </form>
+        )}
       </section>
       <div className="loginzero">
         ZERO <b>// 零</b>
       </div>
-      <div className="foot mono">STONE RADAR &nbsp; / &nbsp; V.3.0</div>
+      <div className="foot mono">STONE RADAR &nbsp; / &nbsp; ZERO V5.0</div>
     </main>
   );
 }
@@ -353,17 +394,59 @@ function Source({ p }) {
     </span>
   );
 }
+function Count({ value }) {
+  const [count, show] = useState(value);
+  const current = useRef(value);
+  useEffect(() => {
+    const start = performance.now(),
+      initial = current.current;
+    if (initial === value) return;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      current.current = value;
+      show(value);
+      return;
+    }
+    let frame;
+    const tick = (now) => {
+      const t = Math.max(0, Math.min(1, (now - start) / 420));
+      current.current = Math.round(
+        initial + (value - initial) * (1 - (1 - t) ** 3),
+      );
+      show(current.current);
+      if (t < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [value]);
+  return cn(count);
+}
 function Banner() {
-  const { selected: g, open, critical } = useRadar();
+  const { selected: g, open, critical, page, data, go, events } = useRadar();
+  const status = critical
+    ? "危机响应"
+    : page === 7 || page === 10
+      ? "数据分析"
+      : data.alerts.some((a) => a.level === 3 && a.status !== "已解除")
+        ? "高危预警"
+        : events.some((e) => e.active.length || e.tags.length)
+          ? "风险关注"
+          : data.posts.length
+            ? "系统正常"
+            : "待机";
+
   return (
     <aside>
       <Pic />
       <div className="cross" />
-      <div className="live">
-        <em /> {critical ? "危机响应" : verify ? "只读验收" : "LIVE"}
-      </div>
+      <button className="live" data-state={status} onClick={() => go(8)}>
+        <em /> {status}
+      </button>
       <div className="brief">
-        <div className="zero">
+        <button
+          className="zero text"
+          title="向零提问"
+          onClick={() => open("assistant")}
+        >
           ZERO <b>零</b>
           <i />
           <span />
@@ -377,7 +460,7 @@ function Banner() {
               }}
             />
           ))}
-        </div>
+        </button>
         <strong>{g?.key || "近 7 天监测"}</strong>
         <p>
           近 7 天有 <b>{g?.neg || 0}</b> 条负面提及
@@ -500,7 +583,7 @@ function Trend({ data, start, end }) {
           ))}
           {groups.map((a, j) => {
             const points = a.map((v, i) => x(i) + "," + y(v)).join(" ");
-            const c = j ? "#94d6ff" : "#ff3047";
+            const c = j ? "var(--secondary)" : "var(--red)";
             return (
               <g key={j}>
                 <defs>
@@ -559,7 +642,16 @@ function Trend({ data, start, end }) {
   );
 }
 function Overview() {
-  const { data: d, range: r, setRange, open, now, go } = useRadar();
+  const {
+    data: d,
+    range: r,
+    setRange,
+    open,
+    now,
+    go,
+    war,
+    layout,
+  } = useRadar();
   const list = d.posts.filter((p) => inRange(p, r, now));
   const start = [
       Math.floor((now + 8 * hour) / day) * day - 8 * hour,
@@ -577,10 +669,28 @@ function Overview() {
     .filter((a) => a.status !== "已解除")
     .sort((a, b) => b.level - a.level)[0];
   return (
-    <div className="overview">
+    <div
+      className="overview"
+      style={{
+        "--rows": layout
+          .map(
+            (x) =>
+              ({
+                metrics: "minmax(100px,16fr)",
+                plots: "minmax(205px,31fr)",
+                heat: "minmax(201px,33fr)",
+                ticker: "minmax(46px,6.6fr)",
+              })[x],
+          )
+          .join(" "),
+        ...Object.fromEntries(layout.map((x, i) => ["--o-" + x, i + 1])),
+      }}
+    >
       <div className="headline">
         <h1>石头科技</h1>
-        <span className="tag">{verify ? "只读验收" : "正式数据"}</span>
+        <span className="tag">
+          {preview ? "演示数据" : verify ? "只读验收" : "正式数据"}
+        </span>
         <small>
           <RefreshCw />
           15 秒刷新
@@ -621,11 +731,21 @@ function Overview() {
                 {name}
               </span>
               <strong>
-                {i === 3 ? pct(group.length, total) : cn(group.length)}
+                {i === 3 ? (
+                  pct(group.length, total)
+                ) : (
+                  <Count value={group.length} />
+                )}
               </strong>
               <Spark
                 items={bins(group, start, end, 20)}
-                color={i === 2 ? "#96d3ff" : "#ff3348"}
+                color={
+                  i === 2
+                    ? "var(--secondary)"
+                    : i === 3
+                      ? "#ff3348"
+                      : "var(--red)"
+                }
               />
             </button>
           );
@@ -693,7 +813,10 @@ function Overview() {
       >
         <Heat compact />
       </Panel>
-      <button className="ticker panel" onClick={() => go(3)}>
+      <button
+        className="ticker panel"
+        onClick={() => (latest ? open("native", latest) : go(8))}
+      >
         <Activity />
         <strong>实时预警</strong>
         {latest ? (
@@ -1208,7 +1331,7 @@ function Report({ list, title }) {
       " · " +
       fmt(now, true) +
       " 北京时间 · " +
-      (verify ? "只读验收" : "正式数据"),
+      (preview ? "演示数据" : verify ? "只读验收" : "正式数据"),
     "",
     "共 " +
       list.length +
@@ -1349,8 +1472,9 @@ function Assistant() {
 }
 function Sheet({ kind, val }) {
   const ctx = useRadar();
-  const { open, close, data: d, go } = useRadar();
+  const { open, data: d } = useRadar();
   const p = val;
+  if (kind === "quick") return <Quick ctx={ctx} />;
   if (kind === "brief") {
     const ids = new Set(p.ids),
       list = d.posts.filter((post) => ids.has(post.id));
@@ -1368,7 +1492,7 @@ function Sheet({ kind, val }) {
             " · " +
             fmt(p.time, true) +
             "\n" +
-            (verify ? "只读验收" : "正式数据") +
+            (preview ? "演示数据" : verify ? "只读验收" : "正式数据") +
             "\n" +
             p.text
           }
@@ -1447,7 +1571,8 @@ function Sheet({ kind, val }) {
           </span>
         </div>
         <div className="bar">
-          {!verify && (
+          <button onClick={() => ctx.war(p)}>进入作战室</button>
+          {!ctx.info.verify && (
             <button
               className="primary"
               onClick={() =>
@@ -1470,8 +1595,7 @@ function Sheet({ kind, val }) {
               className="linkrow"
               key={a.id}
               onClick={() => {
-                close(true);
-                go(3);
+                open("native", a);
               }}
             >
               {a.rule} · {a.status}
@@ -1516,6 +1640,7 @@ function Drawer({ item, message }) {
           <i />
           {
             {
+              quick: "全局搜索　/　Ctrl K",
               assistant: "零 · 数据助手",
               report: "舆情简报",
               list: "关联原帖",
@@ -1544,6 +1669,55 @@ function Workspace({ info, init, logout }) {
     readStore("localStorage", "theme", "自动"),
   );
   const seen = useRef(null);
+  const [warm, progress] = useState(null),
+    [focusEvent, focusOn] = useState(""),
+    [themeIndex, setSkin] = useSetting("skin", 0),
+    [layout, setLayout] = useSetting("layout:" + info.user, [
+      "metrics",
+      "plots",
+      "heat",
+      "ticker",
+    ]),
+    [undo, undoSet] = useState(null);
+  const active = useRef(),
+    channel = useRef(null);
+  const skin = (i) => {
+    applySkin(i);
+    setSkin(i);
+  };
+  const canInterrupt = () =>
+    !document.querySelector(
+      "dialog[open],:focus:is(input,textarea,select),.nativeplan,.studio input:focus",
+    );
+  function war(key, remote = false) {
+    focusOn(key);
+    go(9);
+    if (!remote && read("multi", false)) channel.current?.postMessage({ key });
+  }
+  useEffect(() => {
+    const hot = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        if (!document.querySelector("dialog[open]")) open("quick");
+      }
+    };
+    window.addEventListener("keydown", hot);
+    if (window.BroadcastChannel) {
+      channel.current = new BroadcastChannel("zero-" + info.user);
+      channel.current.onmessage = (e) => {
+        if (
+          read("multi", false) &&
+          canInterrupt() &&
+          typeof e.data?.key === "string"
+        )
+          war(e.data.key, true);
+      };
+    }
+    return () => {
+      channel.current?.close();
+      window.removeEventListener("keydown", hot);
+    };
+  }, [info.user]);
 
   const [snap, update] = useState(null),
     [now, time] = useState(Date.now()),
@@ -1557,7 +1731,11 @@ function Workspace({ info, init, logout }) {
     [wide, width] = useState(
       readStore("localStorage", "mode", "normal") === "wide",
     ),
-    [marks, save] = useState(readMarks);
+    [marks, save] = useState(() => readMarks(info.user));
+  const events = React.useMemo(
+    () => (snap ? risks(snap.data, now) : []),
+    [snap, now],
+  );
   const timer = useRef(),
     rev = useRef(-1);
   function accept(x) {
@@ -1565,8 +1743,22 @@ function Workspace({ info, init, logout }) {
       const latest = x.data.alerts.filter(
         (a) => a.status === "待确认" && a.level >= 3,
       );
-      if (seen.current && latest.some((a) => !seen.current.has(a.id)))
-        notify("收到新的高危预警，请及时核查");
+      const fresh =
+        seen.current &&
+        latest
+          .filter((a) => !seen.current.has(a.id))
+          .sort((a, b) => b.level - a.level)[0];
+      if (fresh) {
+        notify("新的高危预警 · " + fresh.key);
+        chime();
+        if (read("voice", false) && window.speechSynthesis) {
+          const u = new SpeechSynthesisUtterance("请核查" + fresh.key);
+          u.lang = "zh-CN";
+          window.speechSynthesis.speak(u);
+        }
+        if (fresh.level === 4 && read("alarm", false) && canInterrupt())
+          war(fresh.key);
+      }
       seen.current = new Set(latest.map((a) => a.id));
       rev.current = x.rev;
       update(x);
@@ -1582,14 +1774,25 @@ function Workspace({ info, init, logout }) {
   }
   async function pull() {
     try {
-      accept(await api("state"));
+      accept(await api("state", progress));
     } catch (e) {
       fail(e);
     }
   }
   useEffect(() => {
-    pull();
-    const id = setInterval(pull, 15000);
+    active.current = true;
+    pull().finally(() => {
+      active.current = false;
+    });
+    const poll = () => {
+      if (document.hidden || active.current) return;
+      active.current = true;
+      pull().finally(() => {
+        active.current = false;
+      });
+    };
+    const id = setInterval(poll, 15000);
+    document.addEventListener("visibilitychange", poll);
     const move = () => {
       tab(Math.max(0, routes.indexOf(location.hash.slice(1))));
       change([]);
@@ -1599,6 +1802,7 @@ function Workspace({ info, init, logout }) {
     addEventListener("hashchange", move);
     return () => {
       clearInterval(id);
+      document.removeEventListener("visibilitychange", poll);
       removeEventListener("hashchange", move);
     };
   }, []);
@@ -1627,8 +1831,16 @@ function Workspace({ info, init, logout }) {
       ? marks.filter((m) => m !== id)
       : [...marks, id];
     save(next);
-    putStore("localStorage", "marks", JSON.stringify(next));
+    putStore("localStorage", "marks:" + info.user, JSON.stringify(next));
   }
+  function markMany(ids) {
+    const next = [...new Set([...marks, ...ids])];
+    undoSet(marks);
+    save(next);
+    putStore("localStorage", "marks:" + info.user, JSON.stringify(next));
+    notify("已收藏 " + (next.length - marks.length) + " 条");
+  }
+  if (!snap && warm && !msg) return <Warm state={warm} />;
   if (!snap)
     return (
       <div className="loading">
@@ -1642,16 +1854,17 @@ function Workspace({ info, init, logout }) {
   const critical = data.alerts.some(
     (a) => a.level === 4 && a.status !== "已解除",
   );
-  const PageBody = [
-    Overview,
-    Events,
-    Content,
-    NativeTickets,
-    NativeDevices,
-    Quality,
-    Cockpit,
-    Pulse,
-  ][page];
+  const PageBody =
+    [
+      Overview,
+      Events,
+      Content,
+      NativeTickets,
+      NativeDevices,
+      Quality,
+      Cockpit,
+      Pulse,
+    ][page] || Studio;
   const night =
     theme === "夜间" ||
     (theme === "自动" &&
@@ -1672,7 +1885,21 @@ function Workspace({ info, init, logout }) {
         sub,
         setSub,
         go,
-        info: { ...info, ai: data.ai && !verify },
+        info: {
+          ...info,
+          preview,
+          verify: verify || info.role === "viewer",
+          manageDisabled: verify || info.role !== "admin",
+          ai: data.ai && !verify && info.role !== "viewer",
+        },
+        events,
+        focusEvent,
+        war,
+        layout,
+        setLayout,
+        themeIndex,
+        skin,
+        markMany,
         pull,
         heat,
         selected,
@@ -1688,7 +1915,7 @@ function Workspace({ info, init, logout }) {
           "shell " +
           (night ? "night " : "") +
           (page === 6 ? "screen " : "") +
-          (wide || page === 6 ? "wide " : "") +
+          (wide || page === 6 || page >= 8 ? "wide " : "") +
           (critical ? "crisis" : "")
         }
       >
@@ -1710,8 +1937,29 @@ function Workspace({ info, init, logout }) {
                 </button>
               );
             })}
+            <button
+              onClick={() => go(8)}
+              className={page >= 8 ? "on launch" : "launch"}
+            >
+              <PanelsTopLeft />
+              工作中心
+            </button>
           </nav>
           <div className="tools">
+            <button
+              title="全局搜索 · Ctrl K"
+              aria-label="全局搜索"
+              onClick={() => open("quick")}
+            >
+              <Search />
+            </button>
+            <button
+              title="主题与设置"
+              aria-label="主题与设置"
+              onClick={() => go(12)}
+            >
+              <Palette />
+            </button>
             <button
               aria-label="零 · 数据助手"
               title="零 · 数据助手"
@@ -1727,14 +1975,23 @@ function Workspace({ info, init, logout }) {
               <span className="avatar">
                 <UserRound />
               </span>
-              <span>{verify ? "只读验收" : "管理员"}</span>
+              <span>
+                {preview
+                  ? "演示"
+                  : verify
+                    ? "只读验收"
+                    : { viewer: "只读", operator: "处置员", admin: "管理员" }[
+                        info.role
+                      ]}
+              </span>
               <ChevronDown />
             </button>
           </div>
           {menu && (
             <div className="menu">
               <small>
-                {info.user} · {verify ? "只读验收" : "正式数据"}
+                {info.user} ·{" "}
+                {preview ? "演示数据" : verify ? "只读验收" : "正式数据"}
               </small>
               <button
                 onClick={() => {
@@ -1763,7 +2020,19 @@ function Workspace({ info, init, logout }) {
                 <ScanEye />
                 态势研判
               </button>
-              <a href="/?classic=1">返回原版</a>
+              <button onClick={() => go(9)}>
+                <ShieldAlert />
+                危机作战室
+              </button>
+              <button onClick={() => go(11)}>
+                <FileText />
+                报告中心
+              </button>
+              <button onClick={() => go(12)}>
+                <Settings2 />
+                系统管理
+              </button>
+              {!preview && <a href="/?classic=1">返回原版</a>}
               <button
                 onClick={() => {
                   const next =
@@ -1787,18 +2056,43 @@ function Workspace({ info, init, logout }) {
           )}
         </header>
         <main>
-          {critical && (
-            <button className="alarm" onClick={() => go(3)}>
+          {critical && page !== 6 && page !== 9 && (
+            <button
+              className="alarm"
+              onClick={() =>
+                war(
+                  data.alerts.find(
+                    (a) => a.level === 4 && a.status !== "已解除",
+                  ).key,
+                )
+              }
+            >
               <ShieldAlert />
               红色危机 · 请查看未解除预警 <ArrowRight />
             </button>
           )}
           <ContentPage Component={PageBody} />
         </main>
-        {!wide && page !== 6 && <Banner />}
+        {!wide && page !== 6 && page < 8 && <Banner />}
         {msg && !stack.length && (
           <div className="toast" role="status">
             {msg}
+            {msg.startsWith("已收藏") && undo && (
+              <button
+                onClick={() => {
+                  save(undo);
+                  putStore(
+                    "localStorage",
+                    "marks:" + info.user,
+                    JSON.stringify(undo),
+                  );
+                  undoSet(null);
+                  notify("已撤销");
+                }}
+              >
+                撤销
+              </button>
+            )}
           </div>
         )}
         {stack.length > 0 && <Drawer item={stack.at(-1)} message={msg} />}
