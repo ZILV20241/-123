@@ -1,0 +1,19 @@
+# Web application
+APP_USERNAME=admin
+APP_PASSWORD_HASH=replace-with-pbkdf2-sha256-hex
+APP_PASSWORD_SALT=replace-with-random-salt
+APP_SESSION_SECRET=replace-with-at-least-32-random-characters
+APP_SESSION_TTL=43200
+
+# Optional DeepSeek analysis
+DEEPSEEK_API_KEY=replace-with-deepseek-api-key
+DEEPSEEK_MODEL=deepseek-chat
+
+# Optional Feishu Bitable and group notification
+FEISHU_APP_ID=replace-with-feishu-app-id
+FEISHU_APP_SECRET=replace-with-feishu-app-secret
+FEISHU_BITABLE_APP_TOKEN=replace-with-bitable-app-token
+FEISHU_BITABLE_TABLE_ID=replace-with-bitable-table-id
+FEISHU_WEBHOOK_URL=replace-with-feishu-webhook-url
+FEISHU_WEBHOOK_SECRET=replace-with-webhook-signing-secret
+FEISHU_PUSH_MIN_RISK=1

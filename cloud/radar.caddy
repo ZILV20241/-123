@@ -1,0 +1,13 @@
+# BEGIN STONE RADAR
+radar.handano.top {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	reverse_proxy 127.0.0.1:8799
+}
+# END STONE RADAR

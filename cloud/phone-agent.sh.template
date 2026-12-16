@@ -1,0 +1,72 @@
+#!/system/bin/sh
+
+umask 077
+
+URL='https://radar.handano.top/api/public/ingest'
+DEVICE_ID='__DEVICE_ID__'
+API_KEY='__API_KEY__'
+DATA_FILE='/sdcard/Download/stone.json'
+STATE_FILE='/data/local/tmp/stone-radar-agent.sha'
+KEYWORD_FILE='/data/local/tmp/stone-keywords.txt'
+COLLECT_INTERVAL_FILE='/data/local/tmp/stone-collect-interval'
+LOG_FILE='/data/local/tmp/stone-radar-agent.log'
+INTERVAL=300
+MAX_BYTES=500000
+
+log() {
+  printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$LOG_FILE"
+}
+
+send_json() {
+  payload="$1"
+  response=$(/system/bin/curl -sS --connect-timeout 10 --max-time 30 \
+    -X POST \
+    -H 'Content-Type: application/json' \
+    -H "X-API-Key: $API_KEY" \
+    --data-binary "$payload" \
+    "$URL" 2>&1)
+  if printf '%s' "$response" | grep -q '"ok":true'; then
+    list=$(printf '%s' "$response" | sed -n 's/.*"keywordList":"\([^"]*\)".*/\1/p')
+    if [ -n "$list" ]; then
+      printf '%s\n' "$list" | tr '|' '\n' > "$KEYWORD_FILE.tmp" && mv "$KEYWORD_FILE.tmp" "$KEYWORD_FILE"
+    fi
+    collect_interval=$(printf '%s' "$response" | sed -n 's/.*"collectIntervalSeconds":\([0-9][0-9]*\).*/\1/p')
+    if [ -n "$collect_interval" ] && [ "$collect_interval" -ge 300 ] && [ "$collect_interval" -le 86400 ]; then
+      printf '%s\n' "$collect_interval" > "$COLLECT_INTERVAL_FILE.tmp" && mv "$COLLECT_INTERVAL_FILE.tmp" "$COLLECT_INTERVAL_FILE"
+    fi
+    log "UPLOAD_OK $response"
+    return 0
+  fi
+  log "UPLOAD_FAILED $response"
+  return 1
+}
+
+log "AGENT_STARTED device=$DEVICE_ID"
+
+while true; do
+  heartbeat=$(printf '{"deviceId":"%s","task":"手机直连腾讯云","items":[]}' "$DEVICE_ID")
+  send_json "$heartbeat" || true
+
+  if [ -f "$DATA_FILE" ]; then
+    size=$(wc -c < "$DATA_FILE" 2>/dev/null | tr -d ' ')
+    current_hash=$(sha256sum "$DATA_FILE" 2>/dev/null | awk '{print $1}')
+    previous_hash=$(cat "$STATE_FILE" 2>/dev/null || true)
+
+    if [ -n "$size" ] && [ "$size" -gt 2 ] && [ "$size" -le "$MAX_BYTES" ] && [ "$current_hash" != "$previous_hash" ]; then
+      items=$(cat "$DATA_FILE")
+      payload=$(printf '{"deviceId":"%s","task":"手机直连腾讯云","items":%s}' "$DEVICE_ID" "$items")
+      if send_json "$payload"; then
+        printf '%s\n' "$current_hash" > "$STATE_FILE"
+      fi
+    fi
+  fi
+
+  if [ -f "$LOG_FILE" ]; then
+    log_size=$(wc -c < "$LOG_FILE" 2>/dev/null | tr -d ' ')
+    if [ -n "$log_size" ] && [ "$log_size" -gt 131072 ]; then
+      tail -n 120 "$LOG_FILE" > "$LOG_FILE.tmp" 2>/dev/null && mv "$LOG_FILE.tmp" "$LOG_FILE"
+    fi
+  fi
+
+  sleep "$INTERVAL"
+done

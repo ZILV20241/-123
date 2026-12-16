@@ -1,0 +1,33 @@
+[Unit]
+Description=Stone Radar public opinion monitoring service
+Documentation=https://radar.handano.top/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/srv/stone-radar
+Environment=NODE_ENV=production
+Environment=WRANGLER_SEND_METRICS=false
+Environment=NO_COLOR=1
+ExecStart=/usr/bin/node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js dev --config dist/server/wrangler.json --local --persist-to .wrangler/state --env-file .dev.vars --ip 127.0.0.1 --port 8799 --inspector-port 0
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+KillSignal=SIGINT
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=stone-radar
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

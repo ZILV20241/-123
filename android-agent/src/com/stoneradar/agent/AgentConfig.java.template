@@ -1,0 +1,14 @@
+package com.stoneradar.agent;
+
+final class AgentConfig {
+    static final String INGEST_URL = "https://radar.handano.top/api/public/ingest";
+    static final String DEVICE_ID = "__DEVICE_ID__";
+    static final String DEVICE_KEY = "__API_KEY__";
+    static final long HEARTBEAT_MILLIS = 300000L;
+    static final long DEFAULT_COLLECT_INTERVAL_SECONDS = 900L;
+    static final int MAX_ITEMS = 10;
+    static final int PER_PLATFORM = 10;
+    static final boolean ENABLE_DOUYIN = false;
+
+    private AgentConfig() {}
+}
