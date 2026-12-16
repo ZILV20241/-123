@@ -1,0 +1,31 @@
+{
+  "name": "stone-radar-scarlet",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "npm run build:verify && npm run build:existing",
+    "build:verify": "vite build --mode verify --base /scarlet/ --outDir verify-site",
+    "build:existing": "vite build --mode existing --base /scarlet/ --outDir existing-site",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@fontsource/barlow-condensed": "5.2.7",
+    "d3-geo": "^3.1.2",
+    "fflate": "^0.8.4",
+    "lucide-react": "0.575.0",
+    "pdf-lib": "^1.17.1",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "topojson-client": "^3.1.0",
+    "world-atlas": "^2.0.2"
+  },
+  "devDependencies": {
+    "vite": "^7.3.1",
+    "zod": "^3.25.76",
+    "esbuild": "^0.28.2"
+  }
+}
