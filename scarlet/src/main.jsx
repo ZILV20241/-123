@@ -14,6 +14,7 @@ import {
 } from "./Ops";
 import { Orbit, ChartColumn, SunMoon, ScanEye } from "lucide-react";
 import { Eyelids } from "./Eyelids";
+import { Hair } from "./Hair";
 import React, {
   useState,
   useEffect,
@@ -195,6 +196,7 @@ function Pic({ intro = false, opening = false }) {
       <div className="art">
         <img alt="" src={import.meta.env.BASE_URL + "artwork/zero-open.webp"} />
         <Eyelids opening={opening} />
+        <Hair />
         <div className="earLight" />
         <div className="eyeLight l1" />
         <div className="eyeLight l2" />
