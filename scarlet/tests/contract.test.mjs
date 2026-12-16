@@ -117,7 +117,12 @@ test("session, paged posts, read-only guard, ticket progression and logout", asy
   let cookie = "",
     writes = 0;
   const pages = [];
+  const messages = [];
   globalThis.fetch = async (path, init) => {
+    if (path === "https://bot.invalid/test") {
+      messages.push(JSON.parse(init.body));
+      return Response.json({ code: 0 });
+    }
     const req = new Request("https://test.invalid" + path, init);
     if (cookie) req.headers.set("cookie", cookie);
     const u = new URL(req.url);
@@ -162,6 +167,8 @@ test("session, paged posts, read-only guard, ticket progression and logout", asy
     "collectNow",
     "ai",
     "feishuSync",
+    "briefPush",
+    "fansThreshold",
   ])
     await assert.rejects(check.send(op, {}), /只读验收/);
   assert.equal(writes, 0);
@@ -252,6 +259,34 @@ test("session, paged posts, read-only guard, ticket progression and logout", asy
     assert.deepEqual(changed.geo, [110, 30]);
   }
   db.prepare("DELETE FROM posts WHERE id=?").run(entry.id);
+  const from = v5.rules.fans;
+  await live.send("fansThreshold", { from, to: 75000 });
+  await assert.rejects(live.send("fansThreshold", { from, to: 25000 }), {
+    status: 409,
+  });
+  assert.deepEqual((await live.api("state")).data.rules, {
+    ...v5.rules,
+    fans: 75000,
+  });
+  const body = {
+    at: Date.now(),
+    total: 23,
+    negative: 5,
+    active: 2,
+    pending: 1,
+  };
+  globalThis.fixtureEnv.FEISHU_WEBHOOK_URL = "https://bot.invalid/test";
+  await assert.rejects(live.send("briefPush", { ...body, raw: "secret" }));
+  await assert.rejects(
+    live.send("briefPush", { ...body, at: body.at - 660000 }),
+    { status: 409 },
+  );
+  assert.equal(messages.length, 0);
+  await live.send("briefPush", body);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0].content.text, /样本 23 条/);
+  assert.equal(messages[0].msg_type, "text");
+  assert.equal(v5.orders[0].history[0].operator, "fixture");
   await live.api("logout");
   assert.equal((await check.api("info")).auth, false);
   await assert.rejects(live.api("state"), { status: 401 });
@@ -267,6 +302,11 @@ test("session, paged posts, read-only guard, ticket progression and logout", asy
   assert.equal((await live.api("info")).role, "viewer");
   assert.deepEqual((await live.api("state")).data.audit, []);
   await assert.rejects(live.send("collectNow", "__ROUND__"), { status: 403 });
+  await assert.rejects(live.send("fansThreshold", { from: 75000, to: 20000 }), {
+    status: 403,
+  });
+  await assert.rejects(live.send("briefPush", body), { status: 403 });
+  assert.equal(messages.length, 1);
   globalThis.fixtureEnv.RADAR_TEAM = "[]";
   await assert.rejects(live.api("state"), { status: 401 });
 

@@ -6,7 +6,6 @@ import {
   Patrol,
   Life,
   Analyse,
-  Advisor,
   Waterfall,
   Documents,
   Speak,
@@ -74,6 +73,11 @@ import { Studio, Quick, Warm, read, useSetting, skins, chime } from "./Studio";
 import { risks } from "./analysis";
 import { PanelsTopLeft, FileText, Palette, Settings2 } from "lucide-react";
 import "./studio.css";
+import { useZero, ZeroPanel, Sentinel, Stage, Preferences } from "./Zero";
+import { roles } from "./intel";
+import { Expression, Projection } from "./Persona";
+import { useScope } from "./useScope";
+import "./zero.css";
 const preview = import.meta.env.MODE === "sandbox";
 const applySkin = (i) => {
   if (!Number.isInteger(i) || !skins[i]) i = 0;
@@ -180,9 +184,18 @@ function Brand() {
     </div>
   );
 }
-function Pic({ intro = false, opening = false }) {
+function Pic({
+  intro = false,
+  opening = false,
+  state = "待机",
+  mission,
+  now,
+  onProject,
+  onFace,
+}) {
   return (
     <div
+      data-mood={state}
       className={"pic " + (intro ? "intro" : "")}
       onPointerMove={(e) => {
         const r = e.currentTarget.getBoundingClientRect();
@@ -195,8 +208,19 @@ function Pic({ intro = false, opening = false }) {
     >
       <div className="art">
         <img alt="" src={import.meta.env.BASE_URL + "artwork/zero-open.webp"} />
+        <Expression state={state} />
         <Eyelids opening={opening} />
         <Hair />
+        {onFace && (
+          <button
+            className="ztouch"
+            aria-label="点击角色提问"
+            onClick={onFace}
+          />
+        )}
+        {mission && (
+          <Projection rows={mission.rows} now={now} onClick={onProject} />
+        )}
         <div className="earLight" />
         <div className="eyeLight l1" />
         <div className="eyeLight l2" />
@@ -256,7 +280,7 @@ function Login({ init }) {
       </header>
       <section>
         <div className="kicker">
-          <i /> STONE RADAR &nbsp; / &nbsp; 05
+          <i /> STONE RADAR &nbsp; / &nbsp; 06
         </div>
         <h1>
           舆情监测<span>工作台</span>
@@ -324,7 +348,7 @@ function Login({ init }) {
       <div className="loginzero">
         ZERO <b>// 零</b>
       </div>
-      <div className="foot mono">STONE RADAR &nbsp; / &nbsp; ZERO V5.0</div>
+      <div className="foot mono">STONE RADAR &nbsp; / &nbsp; ZERO V6.0</div>
     </main>
   );
 }
@@ -423,24 +447,23 @@ function Count({ value }) {
   return cn(count);
 }
 function Banner() {
-  const { selected: g, open, critical, page, data, go, events } = useRadar();
-  const status = critical
-    ? "危机响应"
-    : page === 7 || page === 10
-      ? "数据分析"
-      : data.alerts.some((a) => a.level === 3 && a.status !== "已解除")
-        ? "高危预警"
-        : events.some((e) => e.active.length || e.tags.length)
-          ? "风险关注"
-          : data.posts.length
-            ? "系统正常"
-            : "待机";
-
+  const { selected: g, open, zero, mission, now, page } = useRadar();
+  const status = zero.talking ? "正在播报" : zero.state;
   return (
     <aside>
-      <Pic />
+      <Pic
+        state={zero.state}
+        mission={mission}
+        now={now}
+        onProject={() => open("stage")}
+        onFace={() => open("assistant")}
+      />
       <div className="cross" />
-      <button className="live" data-state={status} onClick={() => go(8)}>
+      <button
+        className="live"
+        data-state={status}
+        onClick={() => open("assistant")}
+      >
         <em /> {status}
       </button>
       <div className="brief">
@@ -462,6 +485,9 @@ function Banner() {
               }}
             />
           ))}
+        </button>
+        <button className="text zcall" onClick={() => open("assistant")}>
+          {roles[page]} · 向零提问 <ArrowUpRight />
         </button>
         <strong>{g?.key || "近 7 天监测"}</strong>
         <p>
@@ -945,7 +971,8 @@ function Pager({ size, n, set }) {
   ) : null;
 }
 function Events() {
-  const { data: d, open, sub, setSub, range, setRange, now } = useRadar();
+  const ctx = useRadar();
+  const { data: d, open, sub, setSub, range, setRange, now } = ctx;
   const [q, set] = useState(""),
     [level, filter] = useState("全部风险"),
     [n, page] = useState(0);
@@ -954,6 +981,11 @@ function Events() {
     (g) =>
       g.key.toLowerCase().includes(q.trim().toLowerCase()) &&
       (level === "全部风险" || levels[rank(d, g.key)] === level),
+  );
+  useScope(
+    ctx,
+    "当前事件 · " + ranges[range],
+    groups.flatMap((g) => g.list),
   );
   useEffect(() => page(0), [q, range, level]);
   return (
@@ -1234,6 +1266,7 @@ function Content() {
     batch === null
       ? list
       : list.filter((p) => Math.floor((p.collected - start) / hour) === batch);
+  useScope(ctx, "内容库 · " + ranges[r] + " · " + plat + " · " + tone, part);
   return (
     <Page
       title="内容库"
@@ -1397,81 +1430,6 @@ function Report({ list, title }) {
     </>
   );
 }
-function Assistant() {
-  const ctx = useRadar();
-  const { data: d, now } = useRadar();
-  const [r, set] = useState(2),
-    [q, ask] = useState("");
-  const [query, changeQ] = useState("");
-  const known = unique(d.posts.map((p) => p.model)).sort(
-    (a, b) => b.length - a.length,
-  );
-  function parse(e) {
-    e.preventDefault();
-    const t = query.trim().toLowerCase();
-    const model = known.find((m) => t.includes(m.toLowerCase()));
-    const issue = unique(d.posts.map((p) => p.issue)).find((k) =>
-      t.includes(k.toLowerCase()),
-    );
-    const platform = platforms.find((k) => t.includes(k));
-
-    ask(
-      [model, issue, platform].filter(Boolean).join(" ") ||
-        (/最多|负面|简报|趋势|舆情/.test(t) ? "" : t),
-    );
-    set(
-      /今天|今日/.test(t)
-        ? 0
-        : /24|一天/.test(t)
-          ? 1
-          : /14|两周/.test(t)
-            ? 3
-            : /全部/.test(t)
-              ? 4
-              : 2,
-    );
-  }
-  const list = d.posts.filter(
-    (p) =>
-      inRange(p, r, now) &&
-      q
-        .toLowerCase()
-        .trim()
-        .split(/\s+/)
-        .every((k) =>
-          [p.model, p.issue, p.platform, p.text]
-            .join(" ")
-            .toLowerCase()
-            .includes(k),
-        ),
-  );
-  return (
-    <>
-      <p>按机型、问题、平台和时段查询，使用本地规则统计。</p>
-      <form className="ask" onSubmit={parse}>
-        <input
-          required
-          value={query}
-          onChange={(e) => changeQ(e.target.value)}
-          placeholder="近 7 天小红书哪个问题负面最多？"
-        />
-        <button className="primary">查询</button>
-      </form>
-      <div className="bar">
-        <Filter q={q} set={ask} />
-        <Select value={r} set={set} options={ranges} num />
-      </div>
-      <Advisor
-        key={r + q}
-        ctx={ctx}
-        rows={list}
-        api={api}
-        question={query || "研判风险"}
-      />
-      <Report list={list} title={ranges[r] + (q ? " · " + q : "")} />
-    </>
-  );
-}
 function Sheet({ kind, val }) {
   const ctx = useRadar();
   const { open, data: d } = useRadar();
@@ -1521,7 +1479,9 @@ function Sheet({ kind, val }) {
         }
       />
     );
-  if (kind === "assistant") return <Assistant />;
+  if (kind === "assistant")
+    return <ZeroPanel ctx={ctx} value={val} Pic={Pic} />;
+  if (kind === "stage") return <Stage ctx={ctx} Pic={Pic} />;
   if (kind === "report") return <Report {...val} />;
   if (kind === "list")
     return (
@@ -1612,7 +1572,7 @@ function Sheet({ kind, val }) {
   return null;
 }
 function Drawer({ item, message }) {
-  const { close } = useRadar(),
+  const { close, open } = useRadar(),
     ref = useRef();
   useEffect(() => {
     let el = ref.current;
@@ -1624,6 +1584,7 @@ function Drawer({ item, message }) {
   }, [item]);
   return (
     <dialog
+      data-kind={item.kind}
       ref={ref}
       onClick={(e) => {
         if (
@@ -1643,7 +1604,8 @@ function Drawer({ item, message }) {
           {
             {
               quick: "全局搜索　/　Ctrl K",
-              assistant: "零 · 数据助手",
+              assistant: "ZERO　/　智能指挥",
+              stage: "ZERO　/　全屏汇报",
               report: "舆情简报",
               list: "关联原帖",
               post: "原帖详情",
@@ -1655,6 +1617,12 @@ function Drawer({ item, message }) {
           }
         </h3>
         <span className="space" />
+        {["post", "event", "list", "report", "brief"].includes(item.kind) && (
+          <button className="text" onClick={() => open("assistant")}>
+            <AudioLines />
+            问零
+          </button>
+        )}
         <button onClick={() => close()} className="text">
           返回
         </button>
@@ -1666,11 +1634,14 @@ function Drawer({ item, message }) {
     </dialog>
   );
 }
+function Dispatch({ hidden }) {
+  return <Sentinel ctx={useRadar()} hidden={hidden} />;
+}
 function Workspace({ info, init, logout }) {
   const [theme, themeSet] = useState(
     readStore("localStorage", "theme", "自动"),
   );
-  const seen = useRef(null);
+
   const [warm, progress] = useState(null),
     [focusEvent, focusOn] = useState(""),
     [themeIndex, setSkin] = useSetting("skin", 0),
@@ -1738,30 +1709,20 @@ function Workspace({ info, init, logout }) {
     () => (snap ? risks(snap.data, now) : []),
     [snap, now],
   );
+  const zero = useZero({
+    snap,
+    events,
+    now,
+    user: info.user,
+    marks,
+    war,
+    canInterrupt,
+    notify,
+  });
   const timer = useRef(),
     rev = useRef(-1);
   function accept(x) {
     if (x.data && x.rev >= rev.current) {
-      const latest = x.data.alerts.filter(
-        (a) => a.status === "待确认" && a.level >= 3,
-      );
-      const fresh =
-        seen.current &&
-        latest
-          .filter((a) => !seen.current.has(a.id))
-          .sort((a, b) => b.level - a.level)[0];
-      if (fresh) {
-        notify("新的高危预警 · " + fresh.key);
-        chime();
-        if (read("voice", false) && window.speechSynthesis) {
-          const u = new SpeechSynthesisUtterance("请核查" + fresh.key);
-          u.lang = "zh-CN";
-          window.speechSynthesis.speak(u);
-        }
-        if (fresh.level === 4 && read("alarm", false) && canInterrupt())
-          war(fresh.key);
-      }
-      seen.current = new Set(latest.map((a) => a.id));
       rev.current = x.rev;
       update(x);
     }
@@ -1814,6 +1775,7 @@ function Workspace({ info, init, logout }) {
     return () => clearTimeout(timer.current);
   }, [msg]);
   function go(i, j = 0) {
+    if (zero.notice?.type === "daily") zero.show(null);
     tab(i);
     setSub(j);
     location.hash = routes[i];
@@ -1823,6 +1785,47 @@ function Workspace({ info, init, logout }) {
   }
   function open(kind, val) {
     toggle(false);
+    if (kind === "event") zero.visit(val);
+    if (kind === "post") zero.visit(label(val));
+    if (kind === "assistant" || kind === "stage") zero.show(null);
+    if (kind === "assistant" && !val) {
+      const item = stack.at(-1),
+        p = item?.val;
+      let scope = zero.view.current;
+      if (page === 0 && focus && selected?.key === focus)
+        scope = { title: "热力图 · " + focus, key: focus, rows: selected.list };
+      if (item?.kind === "post")
+        scope = {
+          title: p.author + " · " + label(p),
+          key: label(p),
+          rows: [p],
+          post: p,
+        };
+      else if (item?.kind === "event")
+        scope = {
+          title: p,
+          key: p,
+          rows: events.find((g) => g.key === p)?.list || [],
+        };
+      else if (item?.kind === "brief")
+        scope = {
+          title: p.name,
+          rows: snap.data.posts.filter((x) => p.ids.includes(x.id)),
+        };
+      else if (p?.list) scope = { title: p.title || "当前原帖", rows: p.list };
+      val = {
+        scope,
+        query: scope?.post
+          ? "这条严重吗？"
+          : scope
+            ? "分析当前样本"
+            : page === 4
+              ? "检查设备心跳"
+              : page === 3
+                ? "待办工单"
+                : "",
+      };
+    }
     change((old) => [...old, { kind, val }]);
   }
   function close(all = false) {
@@ -1894,6 +1897,9 @@ function Workspace({ info, init, logout }) {
           manageDisabled: verify || info.role !== "admin",
           ai: data.ai && !verify && info.role !== "viewer",
         },
+        zero,
+        mission: zero.m,
+        Preferences,
         events,
         focusEvent,
         war,
@@ -2076,6 +2082,7 @@ function Workspace({ info, init, logout }) {
           <ContentPage Component={PageBody} />
         </main>
         {!wide && page !== 6 && page < 8 && <Banner />}
+        <Dispatch hidden={!!stack.length || menu} />
         {msg && !stack.length && (
           <div className="toast" role="status">
             {msg}

@@ -9,6 +9,20 @@ function NativeSave({ ctx, op, value, children, disabled, after }) {
     <button
       disabled={disabled || busy || ctx.info.manageDisabled}
       onClick={async () => {
+        if (
+          op === "rules" &&
+          !window.confirm("确认保存以下预警规则？\n" + JSON.stringify(value))
+        )
+          return;
+        if (
+          op === "collectNow" &&
+          !window.confirm(
+            "确认下发采集任务 · " +
+              (value === "__ROUND__" ? "全部启用关键词" : value) +
+              "？",
+          )
+        )
+          return;
         set(true);
         try {
           await send(op, value);
@@ -52,6 +66,16 @@ export function NativeDevices({ ctx }) {
       msg("检查关键词是否重复、为空或包含非法符号，并确认采集时段");
       return;
     }
+    if (
+      !window.confirm(
+        "确认保存并下发 " +
+          rows.length +
+          " 个关键词的采集计划？间隔 " +
+          interval +
+          " 分钟。",
+      )
+    )
+      return;
     wait(true);
     msg("");
     try {
@@ -433,6 +457,18 @@ export function NativeForm({ ctx, item }) {
             key: item.key,
             id: item.id,
           };
+          if (
+            !window.confirm(
+              [
+                item.key,
+                steps[expected],
+                fields.dept + " · " + fields.person,
+                fields.note,
+                "确认提交此工单？",
+              ].join("\n"),
+            )
+          )
+            return;
           await send("ticket", value);
           ctx.close(true);
           ctx.go(3, 1);
@@ -455,7 +491,9 @@ export function NativeForm({ ctx, item }) {
       {t?.history?.map((h, i) => (
         <div className="panel" key={i}>
           {h.dept} · {h.person}　{h.status}
-          <small>　{fmt(h.at)}</small>
+          <small>
+            　{fmt(h.at)} {h.operator && " · 操作人 " + h.operator}
+          </small>
           <p>{h.note}</p>
         </div>
       ))}
@@ -463,7 +501,7 @@ export function NativeForm({ ctx, item }) {
         <>
           <label>
             责任部门
-            <select name="dept" defaultValue={t?.dept}>
+            <select name="dept" defaultValue={item.proposedDept || t?.dept}>
               {departments.map((m) => (
                 <option key={m}>{m}</option>
               ))}
@@ -475,7 +513,7 @@ export function NativeForm({ ctx, item }) {
               name="person"
               required
               maxLength="50"
-              defaultValue={t?.person}
+              defaultValue={item.proposedPerson || t?.person}
             />
           </label>
           <label>

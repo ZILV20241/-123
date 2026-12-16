@@ -134,6 +134,8 @@ function normalized(d, rows) {
     audit: d.audit || [],
     health: d.health || [],
     version: d.version,
+    zeroActions: !!d.zeroActions,
+    collectNow: d.collectNow,
     tracked: d.tracked,
     serverMs: d.serverMs,
     alerts,

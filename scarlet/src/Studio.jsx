@@ -1,3 +1,4 @@
+import { useScope } from "./useScope";
 import Covers from "./Covers";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
@@ -230,6 +231,7 @@ function Live({ ctx }) {
       p.platform === filter ||
       (filter === "仅负面" && p.tone === "负向"),
   );
+  useScope(ctx, "实时监测 · " + filter, list);
   const active = events.filter((g) => g.tags.length || g.active.length);
   return (
     <>
@@ -382,6 +384,17 @@ function War({ ctx }) {
   useEffect(() => {
     if (value === 100) play(false);
   }, [value]);
+  useScope(
+    ctx,
+    g?.key || "事件回放",
+    g?.list.filter(
+      (p) =>
+        p.time <=
+        g.list.at(-1).time +
+          ((g.list[0].time - g.list.at(-1).time) * value) / 100,
+    ) || [],
+    g?.key,
+  );
   if (!g) return <p>暂无事件</p>;
   const start = g.list.at(-1).time,
     end = Math.max(start, g.list[0].time);
@@ -581,6 +594,11 @@ function Review({ ctx }) {
   const groups = useMemo(() => duplicateGroups(rows), [rows]);
   const duplicates = groups.filter((g) => g.list.length > 1);
   const list = (only ? duplicates : groups).slice(0, 80);
+  useScope(
+    ctx,
+    "内容复核 · 当前分组",
+    list.flatMap((g) => g.list),
+  );
   const ids = list.flatMap((g) => g.list.map((p) => p.id));
   return (
     <>
@@ -757,6 +775,7 @@ function Intelligence({ ctx }) {
     .filter(Boolean)
     .join(" · ");
   const bad = neg(list);
+  useScope(ctx, tag, list);
   const focus = by(bad, "issue")[0];
   const focusModel = by(bad, "model")[0];
   const local = focus
@@ -896,6 +915,7 @@ function Reports({ ctx }) {
       p.time > start && p.time <= end && (!scope || label(p).includes(scope)),
   );
   const title = org + " · " + periods[n];
+  useScope(ctx, title + " " + scope, rows);
   const text = report(rows, d, title, start, end, now);
   const options =
     n === 5
@@ -1118,6 +1138,7 @@ function Settings({ ctx }) {
       <div className="zcols">
         <div className="panel stack">
           <h3>主题与交互</h3>
+          <ctx.Preferences ctx={ctx} />
           <div className="skins">
             {skins.map(([name, color], i) => (
               <button

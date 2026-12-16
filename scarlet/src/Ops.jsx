@@ -1,3 +1,5 @@
+import { useScope } from "./useScope";
+import { speak, stopVoice } from "./voice";
 import React, { useState, useEffect } from "react";
 import {
   ArrowUpRight,
@@ -12,33 +14,13 @@ import { by, score, summary, neg, delta, recent } from "./insights";
 import Planet from "./Planet";
 export function Speak({ text, notify }) {
   const [playing, play] = useState(false);
-  useEffect(
-    () => () => {
-      if (window.speechSynthesis?.speaking) window.speechSynthesis.cancel();
-    },
-    [text],
-  );
+  useEffect(() => {
+    const change = (e) => play(e.detail.speaking);
+    window.addEventListener("zero-voice", change);
+    return () => window.removeEventListener("zero-voice", change);
+  }, []);
   return (
-    <button
-      onClick={() => {
-        if (!window.speechSynthesis) return notify("浏览器没有语音合成功能");
-        if (playing) {
-          window.speechSynthesis.cancel();
-          play(false);
-          return;
-        }
-        const u = new SpeechSynthesisUtterance(text);
-        u.lang = "zh-CN";
-        u.rate = 0.97;
-        u.onend = () => play(false);
-        u.onerror = () => {
-          play(false);
-          notify("请检查中文语音包与浏览器音频权限");
-        };
-        play(true);
-        speechSynthesis.speak(u);
-      }}
-    >
+    <button onClick={() => (playing ? stopVoice() : speak(text, notify))}>
       <Volume2 />
       {playing ? "停止播报" : "语音播报"}
     </button>
@@ -81,7 +63,14 @@ export function Advisor({ ctx, api, question, rows, mode = "分析" }) {
       <button
         disabled={loading}
         onClick={async () => {
+          if (
+            !window.confirm(
+              "发送问题及样本汇总到 DeepSeek 研判？可能产生费用。",
+            )
+          )
+            return;
           wait(true);
+          ctx.zero.think(true);
           try {
             set(
               (
@@ -100,6 +89,7 @@ export function Advisor({ ctx, api, question, rows, mode = "分析" }) {
             set(e.message);
           } finally {
             wait(false);
+            ctx.zero.think(false);
           }
         }}
       >
@@ -146,6 +136,11 @@ export function Quality({ ctx }) {
   const groups = by(recent(d.posts, now, days), "model"),
     older = recent(d.posts, now - days * day, days);
   const item = groups.find((g) => g.name === model) || groups[0];
+  useScope(
+    ctx,
+    (item?.name || "机型") + " · 近 " + days + " 天",
+    item?.list || [],
+  );
   const history = (m) => neg(older.filter((p) => p.model === m)).length;
   const inspect = (r, name) => open("list", { list: r, title: name });
   return (
@@ -605,6 +600,21 @@ export function Patrol({ rows, ctx, api }) {
             下一条
           </button>
         </div>
+        <button
+          onClick={() =>
+            ctx.open("assistant", {
+              query: "这条严重吗？",
+              scope: {
+                title: p.author + " · " + label(p),
+                key: label(p),
+                rows: [p],
+                post: p,
+              },
+            })
+          }
+        >
+          问零 · 分析此条
+        </button>
         <Media p={p} />
         <h3>
           {p.author} · {p.platform}

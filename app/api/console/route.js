@@ -4,7 +4,8 @@ import {z} from 'zod'
 import {id,digest,reply,fail,polishSummaries,repairCovers} from '@/lib/gateway'
 import {defaults,states,defaultKeywords,defaultCollectIntervalSeconds} from '@/lib/core'
 import {readSession} from '@/lib/auth'
-import {feishuConfig,syncFeishuPosts} from '@/lib/feishu'
+import {briefMessage} from '@/lib/zero-message'
+import {feishuConfig,syncFeishuPosts,sendZeroBrief} from '@/lib/feishu'
 const level=z.number().int().min(0).max(3), positive=z.number().int().positive().max(1e10)
 const rules=z.object({big:z.boolean(),burst:z.boolean(),word:z.boolean(),fans:positive,minutes:positive.max(1440),count:positive,words:z.string().trim().min(1).max(500),lv:z.array(level).length(3)})
 const device=z.object({id,name:z.string().trim().min(1).max(60),frequency:positive.min(5).max(86400)})
@@ -25,7 +26,7 @@ export async function GET(req){
  if(p.get("view")==="zero" && p.has("before"))return reply(await historyPage(query,p))
  let rec=(await query("SELECT * FROM records WHERE id LIKE 'live:%'").all()).results
  let rawKeywords=defaultKeywords
- let data={rules:defaults,keywords:[],collectIntervalSeconds:defaultCollectIntervalSeconds,collectionWindow:{startHour:8,endHour:24},collectNow:null,tickets:[],devices:(await query('SELECT id,name,frequency,beat,hint,task,active,received FROM devices ORDER BY rowid DESC').all()).results,ai:!!(env.DEEPSEEK_API_KEY&&env.DEEPSEEK_MODEL),feishu:feishuConfig(env)}
+ let data={zeroActions:true,rules:defaults,keywords:[],collectIntervalSeconds:defaultCollectIntervalSeconds,collectionWindow:{startHour:8,endHour:24},collectNow:null,tickets:[],devices:(await query('SELECT id,name,frequency,beat,hint,task,active,received FROM devices ORDER BY rowid DESC').all()).results,ai:!!(env.DEEPSEEK_API_KEY&&env.DEEPSEEK_MODEL),feishu:feishuConfig(env)}
  for(let x of rec)if(x.id==='live:rules')data.rules=JSON.parse(x.data);else if(x.id==='live:keywords')rawKeywords=JSON.parse(x.data);else if(x.id==='live:collectInterval')data.collectIntervalSeconds=Number(x.data)||defaultCollectIntervalSeconds;else if(x.id==='live:collectionWindow')data.collectionWindow=JSON.parse(x.data);else if(x.id==='live:collectNow')data.collectNow=JSON.parse(x.data);else data.tickets.push(JSON.parse(x.data))
  data.keywords=normalizeKeywords(rawKeywords,data.collectIntervalSeconds)
  if(p.get("view")==="zero") Object.assign(data,await zeroRead(query,p,session))
@@ -52,7 +53,22 @@ export async function POST(req){
  }catch(e){return fail(e instanceof z.ZodError?'参数不符合要求，请检查必填项和数值范围':'操作失败，请稍后重试')}
  async function apply(op,value){
  const prefix='live:'
- if(op==='rules'){
+ if(op==='briefPush'){
+   const count=z.number().int().nonnegative().max(1e9)
+   const v=z.object({at:z.number().int().positive(),total:count,negative:count,pending:count,active:count}).strict().parse(value)
+   if(v.negative>v.total||Math.abs(Date.now()-v.at)>600000)return fail("快报过期或数值异常，请重新生成",409)
+   if(!env.FEISHU_WEBHOOK_URL)return fail("尚未配置飞书群机器人")
+   if(!await sendZeroBrief(env,briefMessage(v)).catch(()=>false))return fail("未确认送达，请先检查群消息，避免重复发送",502)
+ }else if(op==='fansThreshold'){
+   const v=z.object({from:positive,to:positive}).parse(value)
+   const key=prefix+'rules'
+   const row=await query('SELECT data FROM records WHERE id=?',key).first()
+   const current=row?JSON.parse(row.data):defaults
+   if(current.fans!==v.from)return fail("阈值已变化，请刷新后重新预览",409)
+   const next=JSON.stringify(rules.parse({...current,fans:v.to}))
+   const result=row?await query('UPDATE records SET data=? WHERE id=? AND data=?',next,key,row.data).run():await query('INSERT OR IGNORE INTO records VALUES(?,?)',key,next).run()
+   if(!result.meta.changes)return fail("规则已变化，请刷新后重试",409)
+ }else if(op==='rules'){
   await query('INSERT OR REPLACE INTO records VALUES(?,?)',prefix+'rules',JSON.stringify(rules.parse(value))).run()
  }else if(op==='keywords'){
   await query('INSERT OR REPLACE INTO records VALUES(?,?)',prefix+'keywords',JSON.stringify(keywords.parse(value))).run()
@@ -82,7 +98,7 @@ export async function POST(req){
   let x=ticket.parse(value),k=prefix+'ticket:'+x.id
   let old=JSON.parse((await query('SELECT data FROM records WHERE id=?',k).first())?.data||'null')
   if((old?old.step+1:0)!==x.step)return fail('工单状态已变化，请刷新',409)
-  let now=Date.now(),rec={...x,at:now,history:[...(old?.history||[]),{at:now,status:states[x.step],note:x.note,person:x.person,dept:x.dept}]}
+  let now=Date.now(),rec={...x,at:now,history:[...(old?.history||[]),{at:now,status:states[x.step],operator:session.sub,note:x.note,person:x.person,dept:x.dept}]}
   let result=old?await query('UPDATE records SET data=? WHERE id=? AND data=?',JSON.stringify(rec),k,JSON.stringify(old)).run():await query('INSERT OR IGNORE INTO records VALUES(?,?)',k,JSON.stringify(rec)).run()
   if(!result.meta.changes)return fail('工单已被更新',409)
  }else if(op==='device'||op==='rotate'){
