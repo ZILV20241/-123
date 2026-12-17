@@ -63,12 +63,6 @@ export function Advisor({ ctx, api, question, rows, mode = "分析" }) {
       <button
         disabled={loading}
         onClick={async () => {
-          if (
-            !window.confirm(
-              "发送问题及样本汇总到 DeepSeek 研判？可能产生费用。",
-            )
-          )
-            return;
           wait(true);
           ctx.zero.think(true);
           try {
