@@ -2081,7 +2081,6 @@ function Workspace({ info, init, logout }) {
                 <Settings2 />
                 系统管理
               </button>
-              {!preview && <a href="/?classic=1">返回原版</a>}
               <button
                 onClick={() => {
                   const next =
