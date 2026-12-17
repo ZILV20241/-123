@@ -108,7 +108,6 @@ export function NativeDevices({ ctx }) {
       <div className="headline">
         <h1>采集管理</h1>
         <span className="space" />
-        {!ctx.info.preview && <a href="/?classic=1">原版设备管理</a>}
       </div>
       <section className="panel">
         <h3>关键词轮次采集</h3>
