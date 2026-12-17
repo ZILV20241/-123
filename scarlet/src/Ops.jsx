@@ -531,15 +531,11 @@ export function Analyse({ p, ctx, api }) {
       <p>
         {p.comments ?? "—"} 评论　{p.saves ?? "—"} 收藏　{p.followers} 粉丝
       </p>
-      {p.summary && (
-        <pre>
-          {p.theme || "内容摘要"} · {p.summary}
-        </pre>
-      )}
+      {p.summary && <pre>内容摘要 · {p.summary}</pre>}
       <div className="panel">
         <H title="内容研判" />
         <p>
-          {p.model}　/　{p.issue}　/　{p.tone}
+          {p.model}　/　{p.issue}　/　{p.tone}　/　{p.theme}
         </p>
         <small>采集源标注 · 同机型同问题 {others.length} 条</small>
         <div className="bar">
@@ -642,7 +638,7 @@ export function Waterfall({ rows, ctx }) {
               {p.text}
             </button>
             <small>
-              {p.platform} · {p.author}　{p.likes} 赞
+              {p.platform} · {p.author}　{p.likes} 赞　·　{p.theme}
             </small>
           </article>
         ))}

@@ -1819,3 +1819,54 @@ button.summary {
 .ask input {
   flex: 1;
 }
+.content-filters {
+  container-type: inline-size;
+  gap: 8px;
+}
+.content-filters .filter {
+  flex: 1 1 205px;
+}
+.content-filters .sel {
+  flex: 1 1 100px;
+  min-width: 0;
+}
+.content-filters .topic-select {
+  flex: 2 1 190px;
+}
+.page .content-filters select {
+  width: 100%;
+  min-width: 0;
+  padding-inline: 9px 26px;
+  text-overflow: ellipsis;
+}
+.page .content-filters .sel svg {
+  right: 7px;
+}
+@container (width < 940px) {
+  .content-filters .filter {
+    flex-basis: 40%;
+  }
+  .content-filters .topic-select {
+    flex-basis: 50%;
+  }
+}
+@container (width < 560px) {
+  .content-filters .filter {
+    flex-basis: 100%;
+  }
+  .content-filters .sel {
+    flex-basis: 86px;
+  }
+  .content-filters .topic-select {
+    flex-basis: 134px;
+  }
+}
+.content-theme {
+  display: inline-block;
+  color: var(--red);
+  background: var(--tint);
+  padding: 2px 6px;
+  border-radius: 3px;
+  margin-right: 5px;
+  overflow-wrap: anywhere;
+}

@@ -3,6 +3,7 @@ import {useState,useRef,useEffect,useMemo} from 'react'
 import {LayoutDashboard,Layers3,Database,ShieldAlert,RadioTower,Search,Bell,ChevronDown,RefreshCw,Download,CalendarDays,AudioLines,TrendingDown,TriangleAlert,Flame,Plus,X,Siren,Activity,Settings2,Copy,KeyRound,FileCode2,Smartphone,Check,ChevronRight,UserRound,SlidersHorizontal,Clock3,Sparkles,FileText,Inbox,RotateCw,Maximize,Minimize,Send,ClipboardList,PanelRightOpen,MessageSquareText,LogOut} from 'lucide-react'
 import {H,D,midnight,keyOf,total,summary,defaults,levels,states,moods,channels,insight,advice,example} from '@/lib/core'
 import {Trend,Donut,Spark,bins,pct,date,fmt} from './charts'
+import {reviewTheme,themeCounts} from '@/lib/review-theme'
 import Devices from './devices'
 const nav=['态势总览','事件中心','内容库','预警与工单','采集管理'],icons=[LayoutDashboard,Layers3,Database,ShieldAlert,RadioTower],periods=['今日','近 24 小时','近 7 天','近 14 天','全部时间']
 const blank={posts:[],alerts:[],tickets:[],devices:[],rules:defaults}
@@ -145,48 +146,13 @@ function Matrix({posts,end,go}){
  return <td key={i}><button disabled={!n} style={{background:'rgba(48,89,245,'+(.045+.95*Math.sqrt(n/max))+')',color:n/max>.25?'white':'#324874'}} onClick={()=>go(2,0,{model:m,issue:i,mood:'负向',begin:dateFrom})}>{n||'—'} {last&&n/last>=1.4?'▲':''}</button></td>
  })}</tr>)}</tbody></table></div>:<Empty/>}</section>
 }
-const reviewRules=[
- ['避雷/劝退',/避雷|踩雷|劝退|不推荐|别买|后悔|退货|翻车|别再买/],
- ['售后差/客服问题',/售后|客服|保修|投诉|维权|态度差|不理人|推诿|敷衍/],
- ['漏水/漏污水',/漏水|渗水|漏污水|污水|积水/],
- ['异响/噪音',/异响|噪音|噪声|太吵|声音大|嗒嗒|滋滋|嗡嗡/],
- ['故障/报错',/故障|报错|失灵|死机|无法|不能用|断连|掉线|不工作/],
- ['多次返修/修不好',/返修|维修.{0,6}(多次|几次|反复)|修不好|又坏了|反复坏/],
- ['干拖拖不干净',/拖不干净|扫不干净|清洁力|吸力|干拖|拖不净/],
- ['斑马纹/水痕',/斑马纹|水痕|水印|拖痕|水渍|划痕/],
- ['价保/退差价/降价',/价保|退差价|降价|差价|又便宜|降了.{0,4}元/],
- ['地板划伤/刮花',/划伤|刮花|磨损|刮坏/],
- ['宠物粪便/宠物尾巴',/猫屎|狗屎|猫砂|狗尿|拉屎|粪便|便便|尾巴|宠物/],
- ['避障/卡困',/避障|卡住|卡困|被困|撞墙|撞家具|撞到|缠绕|缠头发/],
- ['促销/转让',/到手|补贴|好价|优惠|券|转|出给|还有要的|还有需要|团购|自提/],
- ['正向体验',/好用|省心|满意|推荐|真香|惊喜|不错|干净|很强|优秀|给力|稳定/]
-]
-function brandScopedText(p){
- const raw=((p.title||'')+' '+(p.text||'')).normalize('NFKC')
- if(!/石头|P20|P30|G20|G30|G10|A20|扫地机|扫地机器人|洗地机/.test(raw))return raw
- let active=false,kept=[]
- for(const part of raw.split(/[。！？!?；;\n]+/).map(x=>x.trim()).filter(Boolean)){
-  if(/石头|P20|P30|G20|G30|G10|A20/.test(part))active=true
-  else if(/海尔|美的|追觅|云鲸|科沃斯|小米|友望|树新风|添可|必胜|洗地机/.test(part))active=false
-  if(active)kept.push(part)
- }
- return kept.join(' ')||raw
-}
-function reviewTheme(p){
- if(p.aiTheme)return p.aiTheme
- let txt=brandScopedText(p)
- for(const [name,re] of reviewRules)if(re.test(txt))return name
- if(p.mood===2)return '其他负面'
- if(p.mood===0)return '正向体验'
- return '中性讨论'
-}
 function effectiveMood(p){return p.aiRisk>=1?2:p.aiRisk===0?(p.mood===0?0:1):p.mood}
 function ReviewBadge({p}){return <span className={'rv-theme rv-'+reviewTheme(p).replace(/[^\u4e00-\u9fa5]/g,'')}>{reviewTheme(p)}</span>}
 
 function Library({source,posts,query,f,open,now,alerts,ticket}){
  const [mode,setMode]=useState('cards'),[theme,setTheme]=useState(''),[sort,setSort]=useState('time'),[kind,setKind]=useState(''),[onlyNeg,setOnlyNeg]=useState(true),[batch,setBatch]=useState(0),[q,find]=useState('')
  const themeBase=useMemo(()=>onlyNeg?posts.filter(p=>effectiveMood(p)===2):posts,[posts,onlyNeg])
- const themeCount=useMemo(()=>{let m=new Map();for(const p of themeBase){let t=reviewTheme(p);m.set(t,(m.get(t)||0)+1)}return [...m.entries()].sort((a,b)=>b[1]-a[1])},[themeBase])
+ const themeCount=useMemo(()=>themeCounts(themeBase),[themeBase])
  const startHour=midnight(now),baseHour=Math.floor(now/H)*H,buckets=useMemo(()=>Array.from({length:24},(_,i)=>{let from=baseHour-(23-i)*H;return {from,to:from+H,count:posts.filter(p=>p.at>=from&&p.at<from+H).length}}),[posts,baseHour])
  const peak=Math.max(1,...buckets.map(x=>x.count))
  let rows=posts.filter(p=>(!theme||reviewTheme(p)===theme)&&(!kind||(kind==='video'?p.kind==='短视频':'图文笔记'===p.kind||p.kind==='深度测评'))&&(!onlyNeg||effectiveMood(p)===2)&&(!batch||(p.at>=batch&&p.at<batch+H))&&(!q||(p.title+p.text+p.author).toLowerCase().includes(q.toLowerCase())))

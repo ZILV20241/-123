@@ -1,3 +1,4 @@
+import { themeCounts } from "../../lib/review-theme.js";
 import { verify, api } from "./api";
 import { NativeDevices, NativeTickets, NativeForm } from "./Native";
 import {
@@ -1110,6 +1111,7 @@ function exportPosts(posts) {
       "作者",
       "情感",
       "类型",
+      "主题",
       "正文",
       "点赞",
       "原帖",
@@ -1122,6 +1124,7 @@ function exportPosts(posts) {
       p.author,
       p.tone,
       p.kind,
+      p.theme,
       p.text,
       p.likes,
       p.url,
@@ -1159,7 +1162,8 @@ function Posts({ list }) {
               {p.text}
             </button>
             <small>
-              {label(p)}　·　{cn(p.likes)} 赞
+              <span className="content-theme">{p.theme}</span> {label(p)}　·　
+              {cn(p.likes)} 赞
             </small>
           </article>
         ))}
@@ -1184,6 +1188,7 @@ function PostTable({ list }) {
               "内容摘要",
               "平台",
               "情感",
+              "主题",
               "作者",
               "发布时间",
               "入库时间",
@@ -1207,8 +1212,10 @@ function PostTable({ list }) {
               </td>
               <td>{p.platform}</td>
               <td style={{ color: colors[tones.indexOf(p.tone)] }}>{p.tone}</td>
+              <td>{p.theme}</td>
               <td>{p.author}</td>
               <td>{fmt(p.time)}</td>
+              <td>{fmt(p.collected)}</td>
               <td>{cn(p.likes)}</td>
               <td>
                 <button
@@ -1236,10 +1243,11 @@ function Content() {
     [plat, platform] = useState("全部平台"),
     [tone, feel] = useState("全部情感"),
     [kind, type] = useState("全部类型"),
+    [theme, setTheme] = useState(""),
     [star, only] = useState(false),
     [r, range] = useState(2),
     [batch, choose] = useState(null);
-  const list = d.posts
+  const filtered = d.posts
     .map((p) => ({ ...p, time: p.published }))
     .sort((a, b) => b.time - a.time)
     .filter(
@@ -1256,17 +1264,27 @@ function Content() {
           .includes(q.trim().toLowerCase()),
     );
   const start = Math.floor(now / hour) * hour - 23 * hour;
+  const base =
+    batch === null
+      ? filtered
+      : filtered.filter(
+          (p) => Math.floor((p.collected - start) / hour) === batch,
+        );
+  const counts = themeCounts(base, (p) => p.theme);
+  const matchesTheme = (p) => p.theme === theme;
+  const list = theme ? filtered.filter(matchesTheme) : filtered;
   const bars = bins(
     list.map((p) => ({ time: p.collected })),
     start,
     start + day,
     24,
   );
-  const part =
-    batch === null
-      ? list
-      : list.filter((p) => Math.floor((p.collected - start) / hour) === batch);
-  useScope(ctx, "内容库 · " + ranges[r] + " · " + plat + " · " + tone, part);
+  const part = batch === null ? list : theme ? base.filter(matchesTheme) : base;
+  useScope(
+    ctx,
+    ["内容库", ranges[r], plat, tone, theme].filter(Boolean).join(" · "),
+    part,
+  );
   return (
     <Page
       title="内容库"
@@ -1279,7 +1297,7 @@ function Content() {
         </>
       }
     >
-      <div className="bar">
+      <div className="bar content-filters">
         <Filter q={q} set={set} />
         {[
           [plat, platform, ["全部平台", ...platforms]],
@@ -1292,6 +1310,24 @@ function Content() {
         ].map(([v, s, opts]) => (
           <Select key={opts[0]} options={opts} value={v} set={s} />
         ))}
+        <label className="sel topic-select">
+          <select
+            aria-label="舆情主题"
+            value={theme}
+            onChange={(e) => setTheme(e.target.value)}
+          >
+            <option value="">全部主题（{base.length}）</option>
+            {theme && !counts.some(([name]) => name === theme) && (
+              <option value={theme}>{theme}（0）</option>
+            )}
+            {counts.map(([name, count]) => (
+              <option key={name} value={name}>
+                {name}（{count}）
+              </option>
+            ))}
+          </select>
+          <ChevronDown />
+        </label>
         <Select options={ranges} value={r} set={range} num />
         <button className={star ? "hot" : ""} onClick={() => only(!star)}>
           <Bookmark />

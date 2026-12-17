@@ -1,3 +1,4 @@
+import { reviewTheme } from "../../lib/review-theme.js";
 import { tones, day } from "./domain.js";
 import { brief } from "./insights.js";
 import { states as steps } from "../../lib/core.js";
@@ -89,7 +90,7 @@ function normalize(p) {
     text: [p.title, p.text].filter(Boolean).join(" · "),
     url: cleanUrl,
     summary: p.summary,
-    theme: p.aiTheme,
+    theme: reviewTheme(p),
     aiRisk: p.aiRisk,
     media: p.coverCached ? "/api/covers?id=" + encodeURIComponent(p.id) : "",
     coverOnly: true,
