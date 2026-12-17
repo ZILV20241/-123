@@ -14,7 +14,7 @@ import {
 } from "./Ops";
 import { Orbit, ChartColumn, SunMoon, ScanEye } from "lucide-react";
 import { Eyelids } from "./Eyelids";
-import { Hair } from "./Hair";
+import { Hair } from "./Hair.jsx";
 import React, {
   useState,
   useEffect,
