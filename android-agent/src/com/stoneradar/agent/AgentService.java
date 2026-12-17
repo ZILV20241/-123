@@ -106,6 +106,11 @@ public class AgentService extends Service {
         blockedUntil = prefs.getLong("blocked_until", 0L);
         blockReason = prefs.getString("block_reason", "");
         roundDue = prefs.getLong("round_due", 0L);
+        if (roundDue <= 0L) {
+            long lastStarted = prefs.getLong("round_started_at", 0L);
+            long intervalSeconds = prefs.getLong("collect_interval_seconds", AgentConfig.DEFAULT_COLLECT_INTERVAL_SECONDS);
+            if (lastStarted > 0L) roundDue = lastStarted + Math.max(300L, intervalSeconds) * 1000L;
+        }
         notifications = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         createChannel();
         startForeground(NOTIFICATION_ID, notification("正在启动采集服务"));
@@ -223,19 +228,9 @@ public class AgentService extends Service {
                     nextCommandPoll = now + 5000L;
                 }
 
-                if (immediateRound && !roundActive && now >= blockedUntil && StoneAccessibilityService.isConnected()) {
-                    immediateRound = false;
-                    roundQueue.clear();
-                    for (KeywordPlan plan : loadPlans()) if (plan.enabled) roundQueue.add(plan);
-                    if (!roundQueue.isEmpty()) {
-                        roundActive = true;
-                        wakeScreen();
-                        long intervalSeconds = prefs.getLong("collect_interval_seconds", AgentConfig.DEFAULT_COLLECT_INTERVAL_SECONDS);
-                        roundDue = now + Math.max(300L, intervalSeconds) * 1000L;
-                        prefs.edit().putLong("round_due", roundDue).apply();
-                        status("立即采集整轮 · " + roundQueue.size() + " 个关键词", true);
-                        reportProgress("立即采集整轮 · " + roundQueue.size() + "个关键词");
-                    }
+                if (immediateRound && !roundActive && now >= blockedUntil) {
+                    wakeScreen();
+                    if (StoneAccessibilityService.isConnected()) beginRound(now, "立即采集整轮");
                 }
                 if (!immediateWord.isEmpty() && now >= blockedUntil && StoneAccessibilityService.isConnected()) {
                     String word = immediateWord;
@@ -253,18 +248,9 @@ public class AgentService extends Service {
                     status("非采集时段，等待 " + String.format(Locale.US, "%02d:00", prefs.getInt("active_start_hour", 8)), false);
                     reportProgress("非采集时段 · 等待 " + String.format(Locale.US, "%02d:00", prefs.getInt("active_start_hour", 8)));
                 }
-                if (!roundActive && now >= roundDue && now >= blockedUntil && withinCollectionWindow(now) && StoneAccessibilityService.isConnected()) {
-                    roundQueue.clear();
-                    for (KeywordPlan plan : loadPlans()) if (plan.enabled) roundQueue.add(plan);
-                    if (!roundQueue.isEmpty()) {
-                        roundActive = true;
-                        wakeScreen();
-                        long intervalSeconds = prefs.getLong("collect_interval_seconds", AgentConfig.DEFAULT_COLLECT_INTERVAL_SECONDS);
-                        roundDue = now + Math.max(300L, intervalSeconds) * 1000L;
-                        prefs.edit().putLong("round_due", roundDue).apply();
-                        status("开始新一轮采集 · " + roundQueue.size() + " 个关键词", true);
-                        reportProgress("开始新一轮 · " + roundQueue.size() + "个关键词");
-                    }
+                if (!roundActive && now >= roundDue && now >= blockedUntil && withinCollectionWindow(now)) {
+                    wakeScreen();
+                    if (StoneAccessibilityService.isConnected()) beginRound(now, "开始新一轮采集");
                 }
                 if (roundActive && now >= blockedUntil) {
                     if (!withinCollectionWindow(now)) {
@@ -294,6 +280,23 @@ public class AgentService extends Service {
         }
     }
 
+    private void beginRound(long now, String label) {
+        roundQueue.clear();
+        for (KeywordPlan plan : loadPlans()) if (plan.enabled) roundQueue.add(plan);
+        if (roundQueue.isEmpty()) {
+            allowScreenSleep();
+            return;
+        }
+        immediateRound = false;
+        roundActive = true;
+        wakeScreen();
+        long intervalSeconds = prefs.getLong("collect_interval_seconds", AgentConfig.DEFAULT_COLLECT_INTERVAL_SECONDS);
+        roundDue = now + Math.max(300L, intervalSeconds) * 1000L;
+        prefs.edit().putLong("round_due", roundDue).putLong("round_started_at", now).apply();
+        status(label + " · " + roundQueue.size() + " 个关键词", true);
+        reportProgress(label + " · " + roundQueue.size() + "个关键词");
+    }
+
     private void applyConfig(JSONObject response) {
         long interval = response.optLong("collectIntervalSeconds", 0L);
         if (interval >= 300L && interval <= 86400L) {
@@ -301,7 +304,7 @@ public class AgentService extends Service {
             prefs.edit().putLong("collect_interval_seconds", interval).apply();
             if (previous > 0L && previous != interval && !roundActive) {
                 roundDue = System.currentTimeMillis() + interval * 1000L;
-                prefs.edit().putLong("round_due", roundDue).apply();
+                prefs.edit().putLong("round_due", roundDue).putLong("round_started_at", System.currentTimeMillis()).apply();
             }
         }
         int startHour = response.optInt("activeStartHour", -1), endHour = response.optInt("activeEndHour", -1);
