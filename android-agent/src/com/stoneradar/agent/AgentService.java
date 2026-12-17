@@ -44,7 +44,12 @@ public class AgentService extends Service {
     private static final Pattern MINUTES_AGO = Pattern.compile("^([0-9]+)分钟前$");
     private static final Pattern HOURS_AGO = Pattern.compile("^([0-9]+)小时前$");
     private static final Pattern DY_DATE = Pattern.compile("^[0-9]+[.:-][0-9]+$");
-    private static final String[] XHS_CHROME = {"搜索", "进店", "全部", "用户", "商品", "问一问", "直播中"};
+    private static final String[] XHS_CHROME = {
+            "搜索", "进店", "全部", "用户", "商品", "问一问", "直播中",
+            "搜索范围", "位置距离", "筛选", "综合", "最新", "地点", "附近",
+            "相关搜索", "猜你想搜", "历史记录", "大家都在搜", "返回", "取消", "确定", "清空",
+            "发布时间", "最新发布", "综合排序", "最新笔记"
+    };
 
     private SharedPreferences prefs;
     private NotificationManager notifications;
@@ -513,7 +518,7 @@ public class AgentService extends Service {
     }
 
     private String attemptKey(String key) {
-        return "check_until_" + Integer.toHexString(key.hashCode());
+        return "check_v81_" + Integer.toHexString(key.hashCode());
     }
 
     private boolean recentlyAttempted(String key) {
@@ -531,25 +536,6 @@ public class AgentService extends Service {
     private JSONObject postItems(JSONArray items, String task, String ackCommand) throws Exception {
         JSONObject body = new JSONObject();
         body.put("deviceId", AgentConfig.DEVICE_ID);
-        // Coarse health only. No carrier, SSID or location identifiers.
-        try {
-            JSONObject health = new JSONObject();
-            android.content.Intent battery = registerReceiver(null, new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
-            if (battery != null) {
-                int level = battery.getIntExtra("level", -1), scale = battery.getIntExtra("scale", -1);
-                if (level >= 0 && scale > 0 && level <= scale) health.put("battery", level * 100 / scale);
-                int temperature = battery.getIntExtra("temperature", -9999);
-                if (temperature >= -500 && temperature <= 1100) health.put("temperature", temperature / 10.0);
-            }
-            android.net.ConnectivityManager manager = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
-            android.net.NetworkInfo net = manager.getActiveNetworkInfo();
-            health.put("network", net == null || !net.isConnected() ? "offline" :
-                net.getType() == android.net.ConnectivityManager.TYPE_WIFI ? "wifi" :
-                net.getType() == android.net.ConnectivityManager.TYPE_MOBILE ? "mobile" : "other");
-            body.put("telemetry", health);
-        } catch (Exception ignored) {
-            // A missing sensor must not interrupt collection.
-        }
         if (task != null && !task.isEmpty()) body.put("task", task);
         if (ackCommand != null && !ackCommand.isEmpty()) body.put("ackCommand", ackCommand);
         body.put("items", items);
@@ -659,7 +645,7 @@ public class AgentService extends Service {
             collectXhsVideoResults(service, keyword, output, start, lookbackHours, seen);
             return;
         }
-        sleep(3000);
+        sleep(5000);
         if (!collectXhsPostList(service, keyword, output, start, lookbackHours, handled, seen, 5, 5, false, false)) return;
         collectXhsVideoResults(service, keyword, output, start, lookbackHours, seen);
         Log.i(TAG, "XHS collected " + (output.length() - start));
@@ -714,23 +700,44 @@ public class AgentService extends Service {
                     Log.i(TAG, "XHS skip recently checked: " + compact(card.text, 36));
                     continue;
                 }
-                service.tap((card.left + card.right) / 2, (card.top + card.bottom) / 2);
+                int cardLeft = card.hasTapBounds ? card.tapLeft : card.left;
+                int cardTop = card.hasTapBounds ? card.tapTop : card.top;
+                int cardRight = card.hasTapBounds ? card.tapRight : card.right;
+                int cardBottom = card.hasTapBounds ? card.tapBottom : card.bottom;
+                int visibleTop = Math.max(cardTop, 260);
+                int visibleBottom = Math.min(cardBottom, height() - 140);
+                if (visibleBottom - visibleTop < 120) {
+                    handled.add(card.text);
+                    Log.i(TAG, "XHS card clipped, skip for next scroll: " + compact(card.text, 36));
+                    continue;
+                }
+                int tapX = (cardLeft + cardRight) / 2;
+                int tapY = (visibleTop + visibleBottom) / 2;
+                boolean nativeClicked = service.clickBounds(cardLeft, cardTop, cardRight, cardBottom);
+                Log.i(TAG, "XHS open card: " + compact(card.text, 36) + " native=" + nativeClicked +
+                        " @" + tapX + "," + tapY);
+                if (!nativeClicked) service.tap(tapX, tapY);
                 sleep(3500);
                 int beforeAdd = output.length();
                 List<StoneAccessibilityService.Node> detail = service.snapshot();
                 boolean opened = parseDetail(detail, "xhs", keyword, output, start, lookbackHours, forceVideo || card.videoHint, seenKey);
                 for (int retry = 0; !opened && retry < 2; retry++) {
-                    sleep(1500);
+                    int retryY = retry == 0
+                            ? tapY
+                            : (retry == 1 ? Math.max(900, tapY - 180) : Math.min(height() - 140, tapY + 120));
+                    Log.i(TAG, "XHS retry open card: " + compact(card.text, 36) + " @" +
+                            tapX + "," + retryY);
+                    service.tap(tapX, retryY);
+                    sleep(retry == 0 ? 2200 : 2400);
                     detail = service.snapshot();
                     opened = parseDetail(detail, "xhs", keyword, output, start, lookbackHours, forceVideo || card.videoHint, seenKey);
                 }
                 if (opened) {
-                    if (output.length() == beforeAdd) markAttempt(seenKey, 6 * 60L * 60000L);
+                    if (output.length() == beforeAdd) markAttempt(seenKey, 15 * 60L * 60000L);
                     service.back();
                     sleep(2500);
                 } else {
                     Log.i(TAG, "XHS card did not open: " + compact(card.text, 40));
-                    markAttempt(seenKey, 2 * 60L * 60000L);
                 }
                 if (!ensureXhsSearchPage(service, keyword)) return false;
                 if (!"com.xingin.xhs".equals(service.currentPackage())) return true;
@@ -738,7 +745,7 @@ public class AgentService extends Service {
             if (output.length() - start >= limit) break;
             if (!"com.xingin.xhs".equals(service.currentPackage())) break;
             service.swipeUp(width(), height());
-            sleep(3000);
+            sleep(3500);
         }
         return true;
     }
@@ -1010,7 +1017,7 @@ public class AgentService extends Service {
 
     private boolean isPromotionalContent(String title, String body, String author) {
         String value = java.text.Normalizer.normalize(title + " " + body + " " + author, java.text.Normalizer.Form.NFKC);
-        if (Pattern.compile("员工内购|内购指标|限时捡漏|捡漏场|开团|参团|团购价|#?家电团购|代购|返现|领券|到手[💰¥￥]|末班车|最后一波|好价|内购价|折扣还可以叠加|有要的姐妹|还有要的吗|还有需要的嘛|双十二价格|水箱版[：:]?\\s*[0-9]{3,}|上下水[：:]?\\s*[0-9]{3,}|(?:^|\\s)出石头|只用了[0-9]{1,4}多小时|在保.{0,12}功能全正常|大额优惠券|主会场新出|大鹅卷|优惠券").matcher(value).find()) return true;
+        if (Pattern.compile("员工内购|内购指标|限时捡漏|捡漏场|开团|参团|团购价|#?家电团购|代购|返现|领券|到手[💰¥￥]|末班车|最后一波|好价|内购价|折扣还可以叠加|有要的姐妹|还有要的吗|还有需要的嘛|双十二价格|水箱版[：:]?\\s*[0-9]{3,}|上下水[：:]?\\s*[0-9]{3,}|(?:^|\\s)出石头|只用了[0-9]{1,4}多小时|在保.{0,12}功能全正常|大额优惠券|主会场新出|大鹅卷|优惠券|活动价多拍|多拍了几台|有没有想要的|有没有一起拼|一起拼|找人拼单|拼单").matcher(value).find()) return true;
         Matcher matcher = Pattern.compile("到手|补贴|折扣|优惠|国补|便宜|比价|自提|转让|转卖|求带走|出售|闲置|出掉").matcher(value);
         int hits = 0;
         while (matcher.find() && hits < 2) hits++;
@@ -1146,8 +1153,10 @@ public class AgentService extends Service {
         StoneAccessibilityService.Node unknownTime = null;
         for (StoneAccessibilityService.Node titleNode : all) {
             titleNode.videoHint = false;
-            if (titleNode.text.isEmpty() || titleNode.clickable || titleNode.top < 1000 ||
+            if (titleNode.text.isEmpty() || titleNode.clickable || titleNode.top < 700 ||
                     titleNode.right + titleNode.bottom == 0 || handled.contains(titleNode.text)) continue;
+            if (titleNode.bottom < 270 || titleNode.top > height() - 140 ||
+                    titleNode.bottom - titleNode.top < 20) continue;
             String title = titleNode.text;
             if (xhsChrome(title) || isTime(title) || NUMERIC.matcher(title).matches() || title.length() < 4) continue;
             int column = (titleNode.left + titleNode.right) / 2 < width() / 2 ? 0 : 1;
@@ -1457,7 +1466,8 @@ public class AgentService extends Service {
         if (value.isEmpty()) return false;
         if (value.startsWith("刚刚") || value.startsWith("今天") || value.startsWith("昨天") ||
                 MINUTES_AGO.matcher(value).matches() || HOURS_AGO.matcher(value).matches() ||
-                value.matches("^[0-9]+(秒|分钟|小时|天)前$") || value.matches("^[0-9]{1,2}月[0-9]{1,2}日$")) return true;
+                value.matches("^[0-9]+(秒|分钟|小时|天)前$") || value.matches("^[0-9]{1,2}月[0-9]{1,2}日$") ||
+                value.matches("^20[0-9]{2}[-/.][0-9]{1,2}[-/.][0-9]{1,2}$")) return true;
         return DY_DATE.matcher(value).matches();
     }
 
