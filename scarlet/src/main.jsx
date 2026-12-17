@@ -1163,6 +1163,12 @@ function Posts({ list }) {
                 <Bookmark fill={marks.includes(p.id) ? "#ff3454" : "none"} />
               </button>
             </div>
+            {p.platform === "小红书" && p.kind === "视频" && p.media && (
+              <button className="note-poster" aria-label="查看视频笔记封面和原文" onClick={() => open("post", p)}>
+                <img src={p.media} alt="视频笔记封面" loading="lazy" />
+                <span>视频封面</span>
+              </button>
+            )}
             <button className="snippet" onClick={() => open("post", p)}>
               {p.text}
             </button>
@@ -1551,6 +1557,12 @@ function Sheet({ kind, val }) {
         <p>
           {fmt(p.published || p.time, true)} 发布　{fmt(p.collected, true)} 入库
         </p>
+        {p.platform === "小红书" && p.kind === "视频" &&
+          (p.media ? (
+            <img className="detail-poster" src={p.media} alt="视频笔记封面" />
+          ) : (
+            <small>暂无可用封面 · 已保留视频笔记信息</small>
+          ))}
         <pre>{p.text}</pre>
         <p>{p.likes} 赞</p>
         <Analyse p={p} ctx={ctx} api={api} />

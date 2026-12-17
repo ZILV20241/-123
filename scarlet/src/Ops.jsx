@@ -507,7 +507,7 @@ function Media({ p }) {
         <small>{p.kind} · 暂无授权媒体</small>
       </div>
     );
-  return !p.coverOnly && p.kind === "视频" ? (
+  return p.platform !== "小红书" && !p.coverOnly && p.kind === "视频" ? (
     <video controls src={p.media} preload="none" />
   ) : (
     <img src={p.media} alt={label(p)} loading="lazy" />

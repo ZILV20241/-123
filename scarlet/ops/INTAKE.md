@@ -15,7 +15,7 @@
 
    应看到 `ok` 和 `intake_url`、`intake_web_url`、`intake_identity`。新唯一索引只约束带 noteKey 的记录。历史记录继续按原 ID 和原链接匹配，脚本不会合并或删除历史数据。不同短链接若缺少可用的统一标识，仍可能重复。
 3. 先更新后端和 Scarlet 的 existing 管理端，沿用现有密钥管理和服务配置。检查管理员的“采集管理 → 入库复核”。只读验收版不会开放写操作。确认新上报接口返回按输入顺序排列的 results 数组。
-4. 使用原签名和每台设备私有的 AgentConfig 构建并覆盖安装 Android 应用，保留应用数据。编译时包括新增的 PostTime.java 和 UploadQueue.java。仅先恢复一台授权设备，核对回执、待上传数、入库复核与暂停状态，确认后再更新其余设备。勿把密钥、数据库或已配置的 APK 提交至仓库。
+4. 使用原签名和每台设备私有的 AgentConfig 构建并覆盖安装 Android 应用，保留应用数据。编译时包括新增的 PostTime.java、UploadQueue.java 和 XhsGuard.java。仅先恢复一台授权设备，核对回执、待上传数、入库复核与暂停状态，确认后再更新其余设备。勿把密钥、数据库或已配置的 APK 提交至仓库。
 5. 如仍使用旧版 shell 方案，配套更新两份脚本，避免与 Android 应用并行运行。旧脚本沿用文件交接和哈希确认，完整的逐条隔离和关键词断点由 Android 应用提供。遇到验证时旧脚本在其工作目录保留 manual-pause 标记，完成平台授权并人工核实后才能解除。platform-pause 由云端回执管理。
 
 ## 日常处理
@@ -25,7 +25,14 @@
 - 平台明确要求等待时，云端遵循 Retry-After。无可用等待时间或授权异常时，待管理员核实后手动恢复。手机本地遇到验证也需在手机上单独确认。两处暂停互不替代。不要把暂停当作采集成功。
 - 上传确认只等待基础入库与回执。封面和 AI 摘要由后台任务补全，设备心跳或新上报会继续处理积压任务。没有设备上报期间积压可能延后。一般失败最多尝试三次。飞书送达状态不明确时不会自动重复发送，请核对飞书记录后决定是否人工补发。复核通过的内容在后续心跳时进入后台处理。
 
+## 小红书视频与购物页面
+
+- Android 端每个关键词仍以 8 条为上限。前两段合计最多 6 条，其余名额留给视频。只有确认选中了视频标签或卡片本身有视频特征，才按视频处理。实际数量取决于符合要求的笔记。
+- 小红书不使用坐标补点。笔记、标签、分享和复制链接均需在当前窗口确认目标。商家和交易卡片会跳过。页面进入购物流程或无法确认时停止操作，人工核实后再恢复。页面布局变化时可能少收内容。
+- 新的分享短链会在入库前检查一次跳转目标，单次超时 1.5 秒。商品跳转拒收，无法核实的放入复核区。后台从可访问的笔记页面读取静态封面，最多缓存一张 1,200,000 字节以内的 JPEG、PNG 或 WebP。采集端不上传视频文件。封面不可用时，仍可在内容库查看已入库的笔记信息。
+- 验收时在“内容库”选择“小红书”和“视频”，核对列表缩略图与详情图，再检查“采集管理 → 入库复核”。旧版 shell 脚本去掉了小红书固定坐标点击，不提供 Android 应用的完整视频笔记流程。
+
 ## 验证和回滚
 
-- 在隔离环境运行 `node tests/gateway.mjs`、`node tests/intake.mjs`、`npm run test:scarlet`、`npm run build` 和 `npm run build:scarlet`。Android 端可用 JDK、Android SDK 和 org.json 运行 `tests/android/IntakeTest.java`，运行时将 org.json 放在 SDK stub 前，开启 Java 断言。
+- 在隔离环境运行 `node tests/gateway.mjs`、`node tests/intake.mjs`、`npm run test:scarlet`、`npm run build` 和 `npm run build:scarlet`。Android 端可用 JDK、Android SDK 和 org.json 运行 `tests/android/IntakeTest.java` 和 `tests/android/XhsGuardTest.java`，运行时将 org.json 放在 SDK stub 前，开启 Java 断言。
 - 回滚时先暂停采集，检查手机待上传、待复核和后台队列，导出或保留未处理项。先回退手机端再回退服务端。旧版缺少逐项回执，新手机连接旧后端时不能清空队列。保留新增索引和队列记录供恢复，避免用旧快照覆盖升级后的新数据。

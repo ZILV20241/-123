@@ -183,3 +183,70 @@ assert.equal(getPost().likes, 1500);
 assert.equal(getPost().comments, 10);
 assert.equal(getPost().aiTheme, "漏水");
 console.log("PASS incremental counters survive asynchronous enrichment");
+
+const { noteCover, stillImage, xhsLink } = await import("../lib/note-cover.js");
+const video = {
+  ...note(51),
+  kind: "短视频",
+  url: "https://www.xiaohongshu.com/explore/0123456789abcdef01234567",
+};
+const poster = "https://sns-webpic-qc.xhscdn.com/cover.jpg";
+const clip = "https://sns-webpic-qc.xhscdn.com/clip.mp4";
+const html =
+  '<meta content="video.other" property="og:type"><video src="' + clip + '" poster="' + poster + '"></video>';
+assert.equal(noteCover(html, "图文笔记", video.url).cover, poster);
+assert.equal(noteCover(html, "图文笔记", video.url).video, true);
+assert.equal(noteCover('<meta property="og:image" content="' + clip + '">', "短视频", video.url).cover, "");
+assert.equal(noteCover('<video poster="https://example.org/s.jpg">', "短视频", video.url).cover, "");
+assert.equal(noteCover('<img src="' + poster + '">', "短视频", video.url).cover, "");
+assert.equal(xhsLink("https://www.xiaohongshu.com/goods/123"), "");
+assert.equal(xhsLink("https://shop.xiaohongshu.com/product/123"), "");
+const mix = await send([video, { ...note(52), url: "https://www.xiaohongshu.com/goods/123" }]);
+assert.equal(mix.inserted, 1);
+assert.equal(mix.results[1].status, "invalid");
+const urls = [];
+const png = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+  "base64",
+);
+globalThis.fetch = async (url) => {
+  urls.push(url);
+  if (url === video.url) return new Response(html);
+  if (url === poster) return new Response(png, { headers: { "content-type": "image/png" } });
+  throw new Error("unexpected media request");
+};
+const row = JSON.parse(sql.prepare("SELECT data FROM posts WHERE id='xhs:n51'").get().data);
+await repairCovers([row], db);
+await repairCovers([row], db);
+assert.deepEqual(urls, [video.url, poster]);
+assert.equal(
+  sql.prepare("SELECT data FROM records WHERE id='cover:xhs:n51'").get().data,
+  "data:image/png;base64," + png.toString("base64"),
+);
+assert.equal(JSON.parse(sql.prepare("SELECT data FROM posts WHERE id='xhs:n51'").get().data).kind, "短视频");
+for (const [type, body] of [
+  ["video/mp4", png],
+  ["image/svg+xml", png],
+  ["image/jpeg", "not a JPEG"],
+  ["image/png", new Uint8Array(1200001)],
+]) {
+  assert.equal(await stillImage(new Response(body, { headers: { "Content-Type": type } })), null);
+}
+console.log("PASS shop URLs rejected, single poster cached, no video file requests, invalid images rejected");
+const short = { ...note(55), url: "https://xhslink.com/a/fixture", kind: "短视频" };
+let countShort = 0;
+globalThis.fetch = async (url) => {
+  countShort++;
+  return Response.redirect("https://shop.xiaohongshu.com/goods/123", 302);
+};
+assert.equal((await send([short])).results[0].status, "rejected");
+assert.equal(countShort, 1);
+assert.equal(sql.prepare("SELECT COUNT(*) n FROM posts WHERE id='xhs:n55'").get().n, 0);
+globalThis.fetch = async () => new Response("blocked", { status: 503 });
+assert.equal((await send([short])).results[0].status, "review");
+const candidate = sql.prepare("SELECT id FROM records WHERE id GLOB 'review:*'").get();
+assert.equal((await decideReview(db, { key: candidate.id, approve: true })).status, 409);
+assert.equal((await decideReview(db, { key: candidate.id, approve: false })).status, 200);
+globalThis.fetch = async () => Response.redirect(video.url, 302);
+assert.equal((await send([short])).results[0].status, "duplicate");
+console.log("PASS product redirects, unknown short links, verified note aliases");

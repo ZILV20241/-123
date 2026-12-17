@@ -68,6 +68,7 @@ blocked_reason() {
 
 select_douyin_video() {
   for x in 285 720 570 410; do
+    probe_ui && grep -q 'package="com.ss.android.ugc.aweme"' "$XML" || return 1
     input tap "$x" 270
     sleep 2
     input keyevent KEYCODE_MEDIA_PAUSE
@@ -154,9 +155,7 @@ collect_xhs() {
   am force-stop com.xingin.xhs
   am start -a android.intent.action.VIEW -d "xhsdiscover://search/result?keyword=$encoded" com.xingin.xhs >/dev/null 2>&1
   sleep 8
-  # Sort by newest first so same-day notes are reachable before older results.
-  input tap 245 380
-  sleep 3
+  # Never tap a fixed coordinate in a mixed notes / shopping feed.
 
   page=1
   platform_start=$item_count
@@ -166,6 +165,13 @@ collect_xhs() {
       return
     fi
     reason=$(blocked_reason) && { : > "$WORK/manual-pause"; log "XHS_PAUSED $reason"; return; }
+    if ! grep -q 'package="com.xingin.xhs"' "$XML" ||
+       grep -Eq '(text|content-desc)="(店铺首页|商品详情|加入购物车|立即购买|提交订单|确认支付|店内搜索)"' "$XML" ||
+       ! grep -Eq '(text|content-desc)="(笔记|综合|最新|筛选)"' "$XML"; then
+      : > "$WORK/manual-pause"
+      log "XHS_PAUSED unconfirmed note list"
+      return
+    fi
     tr '<' '\n' < "$XML" | awk -f /data/local/tmp/normalize-ui.awk | awk -f /data/local/tmp/parse-xhs.awk | iconv -f UTF-8 -t UTF-8 -c > "$PARSED"
     before=$item_count
     remaining=$((PER_PLATFORM-(item_count-platform_start)))

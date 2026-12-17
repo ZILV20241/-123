@@ -26,6 +26,9 @@ public class StoneAccessibilityService extends AccessibilityService {
         public String text = "";
         public String desc = "";
         public String cls = "";
+        public String viewId = "", targetId = "", noteDate = "";
+        public boolean visible;
+        private AccessibilityNodeInfo target;
         public boolean clickable, selected, videoHint;
         public boolean ownBounds;
         public boolean hasTapBounds;
@@ -63,6 +66,8 @@ public class StoneAccessibilityService extends AccessibilityService {
         try {
             return task.get(6, TimeUnit.SECONDS);
         } catch (Exception ignored) {
+            task.cancel(false);
+            main.removeCallbacks(task);
             return fallback;
         }
     }
@@ -71,7 +76,7 @@ public class StoneAccessibilityService extends AccessibilityService {
         FutureTask<List<Node>> task = new FutureTask<>(() -> {
             List<Node> result = new ArrayList<>();
             AccessibilityNodeInfo root = getRootInActiveWindow();
-            if (root != null) collect(root, result, 0, null, false, null);
+            if (root != null) collect(root, result, 0, null, false, null, null, false);
             return result;
         });
         List<Node> value = onMain(task, new ArrayList<Node>());
@@ -101,7 +106,7 @@ public class StoneAccessibilityService extends AccessibilityService {
     }
 
     private void collect(AccessibilityNodeInfo node, List<Node> out, int depth, Rect inherited,
-                         boolean inheritedSelected, Rect clickableBounds) {
+                         boolean inheritedSelected, Rect clickableBounds, AccessibilityNodeInfo parent, boolean acting) {
         if (node == null || depth > 55 || out.size() >= 2500) return;
         Rect bounds = new Rect();
         node.getBoundsInScreen(bounds);
@@ -112,6 +117,8 @@ public class StoneAccessibilityService extends AccessibilityService {
         copy.text = node.getText() == null ? "" : node.getText().toString();
         copy.desc = node.getContentDescription() == null ? "" : node.getContentDescription().toString();
         copy.cls = node.getClassName() == null ? "" : node.getClassName().toString();
+        copy.viewId = node.getViewIdResourceName()==null ? "" : node.getViewIdResourceName();
+        copy.visible = node.isVisibleToUser() && node.isEnabled();
         copy.clickable = node.isClickable();
         copy.selected = node.isSelected() || inheritedSelected;
         copy.ownBounds = ownBounds;
@@ -120,7 +127,12 @@ public class StoneAccessibilityService extends AccessibilityService {
         copy.right = effective.right;
         copy.bottom = effective.bottom;
         Rect nextClickable = clickableBounds;
-        if (ownBounds && node.isClickable()) nextClickable = effective;
+        if (node.isClickable()) {
+            nextClickable = ownBounds && copy.visible ? effective : null;
+            parent = node;
+        }
+        if(parent!=null && parent.getViewIdResourceName()!=null)copy.targetId=parent.getViewIdResourceName();
+        if(acting)copy.target=parent;
         if (nextClickable != null) {
             copy.hasTapBounds = true;
             copy.tapLeft = nextClickable.left;
@@ -128,10 +140,10 @@ public class StoneAccessibilityService extends AccessibilityService {
             copy.tapRight = nextClickable.right;
             copy.tapBottom = nextClickable.bottom;
         }
-        if (!copy.text.isEmpty() || !copy.desc.isEmpty()) out.add(copy);
+        if (!copy.text.isEmpty() || !copy.desc.isEmpty() || !copy.viewId.isEmpty() && copy.visible) out.add(copy);
         for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo child = node.getChild(i);
-            if (child != null) collect(child, out, depth + 1, effective, copy.selected, nextClickable);
+            if (child != null) collect(child, out, depth + 1, effective, copy.selected, nextClickable, parent, acting);
         }
     }
 
@@ -156,6 +168,8 @@ public class StoneAccessibilityService extends AccessibilityService {
     }
 
     public boolean tap(int x, int y) {
+        // Legacy coordinates are exclusively for the other platform.
+        if (!"com.ss.android.ugc.aweme".equals(currentPackage())) return false;
         int safeX = Math.max(0, Math.min(getResources().getDisplayMetrics().widthPixels - 1, x));
         int safeY = Math.max(0, Math.min(getResources().getDisplayMetrics().heightPixels - 1, y));
         Path path = new Path();
@@ -165,27 +179,27 @@ public class StoneAccessibilityService extends AccessibilityService {
         return gesture(new GestureDescription.Builder().addStroke(stroke).build());
     }
 
-    public boolean clickBounds(int left, int top, int right, int bottom) {
-        FutureTask<Boolean> task = new FutureTask<>(() -> {
-            AccessibilityNodeInfo root = getRootInActiveWindow();
-            return root != null && clickBoundsNode(root, left, top, right, bottom, 0);
-        });
-        Boolean value = onMain(task, false);
-        return Boolean.TRUE.equals(value);
-    }
-
-    private boolean clickBoundsNode(AccessibilityNodeInfo node, int left, int top, int right, int bottom, int depth) {
-        if (node == null || depth > 55) return false;
-        Rect bounds = new Rect();
-        node.getBoundsInScreen(bounds);
-        if (node.isClickable() &&
-                Math.abs(bounds.left - left) <= 8 && Math.abs(bounds.top - top) <= 8 &&
-                Math.abs(bounds.right - right) <= 8 && Math.abs(bounds.bottom - bottom) <= 8 &&
-                node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
-        for (int i = 0; i < node.getChildCount(); i++) {
-            if (clickBoundsNode(node.getChild(i), left, top, right, bottom, depth + 1)) return true;
-        }
-        return false;
+    // Resolve and perform a single semantic action in the same main-thread turn.
+    boolean xhsAction(String action, Node expected) {
+        final long deadline=android.os.SystemClock.uptimeMillis()+2000;
+        return onMain(new FutureTask<>(() -> {
+            AccessibilityNodeInfo root=getRootInActiveWindow();
+            if(root==null || !XhsGuard.PACKAGE.contentEquals(String.valueOf(root.getPackageName()))) return false;
+            List<Node> nodes=new ArrayList<>();
+            collect(root,nodes,0,null,false,null,null,true);
+            if(nodes.size()>=2500 || AgentService.blocked(nodes))return false;
+            int w=getResources().getDisplayMetrics().widthPixels;
+            int h=getResources().getDisplayMetrics().heightPixels;
+            Node match=XhsGuard.resolve(nodes,expected,action,w,h);
+            if(match==null || match.target==null || !match.target.refresh() ||
+                    !match.target.isEnabled() || !match.target.isVisibleToUser() ||
+                    !match.target.isClickable() || !XhsGuard.PACKAGE.equals(String.valueOf(match.target.getPackageName())))return false;
+            Rect r=new Rect();
+            match.target.getBoundsInScreen(r);
+            return r.left==match.tapLeft && r.top==match.tapTop && r.right==match.tapRight && r.bottom==match.tapBottom
+                    && android.os.SystemClock.uptimeMillis()<deadline
+                    && match.target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        }),false);
     }
 
     public boolean swipeUp(int width, int height) {

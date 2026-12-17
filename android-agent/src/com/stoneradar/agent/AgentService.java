@@ -710,7 +710,7 @@ public class AgentService extends Service {
         status("已暂停 · " + reason + " · 等待人工确认",true);
         releaseCpu();
         allowScreenSleep();
-        reportProgress("已暂停 · 请在手机完成验证后确认");
+        reportProgress("已暂停 · "+reason+" · 请在手机核实后确认");
     }
 
     private String read(InputStream stream) throws Exception {
@@ -723,68 +723,53 @@ public class AgentService extends Service {
         return result.toString();
     }
 
+    private List<StoneAccessibilityService.Node> xhsPage(StoneAccessibilityService service) {
+        List<StoneAccessibilityService.Node> nodes=checkedSnapshot(service);
+        if (!XhsGuard.PACKAGE.equals(service.currentPackage()) || XhsGuard.shop(nodes)) {
+            tripCircuit("已离开笔记或进入购物页面，停止操作",service);
+            throw new Paused();
+        }
+        return nodes;
+    }
+
+    private List<StoneAccessibilityService.Node> xhsResults(StoneAccessibilityService service) {
+        List<StoneAccessibilityService.Node> nodes=xhsPage(service);
+        if (!XhsGuard.search(nodes,height())) {
+            tripCircuit("无法确认笔记搜索页，停止操作",service);
+            throw new Paused();
+        }
+        return nodes;
+    }
+
     private void collectXhs(String keyword, JSONArray output, int lookbackHours) {
-        StoneAccessibilityService service = StoneAccessibilityService.get();
-        if (service == null) throw new IllegalStateException("无障碍服务未连接");
+        StoneAccessibilityService service=StoneAccessibilityService.get();
+        if (service==null) throw new IllegalStateException("无障碍服务未连接");
         reportProgress("采集中：" + keyword + " · 小红书");
         if (platformPaused || blockedUntil!=0 || !active) throw new Paused();
-        launch("com.xingin.xhs", "xhsdiscover://search/result?keyword=" + Uri.encode(keyword));
+        launch(XhsGuard.PACKAGE, "xhsdiscover://search/result?keyword=" + Uri.encode(keyword));
         sleep(8000);
-        List<StoneAccessibilityService.Node> initial = checkedSnapshot(service);
-
         int start = output.length();
         java.util.Set<String> handled = new java.util.HashSet<>();
         java.util.Set<String> seen = loadSeenCards();
-        if (!collectXhsPostList(service, keyword, output, start, lookbackHours, handled, seen, 2, 6, false, false)) return;
-        int preliminary = output.length() - start;
-        if (preliminary >= 6) {
-            Log.i(TAG, "XHS preliminary results collected=" + preliminary + "; reached per-keyword target");
-            reportProgress("综合结果：" + keyword + " · " + preliminary + "条");
-            collectXhsVideoResults(service, keyword, output, start, lookbackHours, seen, handled);
-            return;
+        // Keep the original total budget of eight; reserve two places for video notes.
+        if (!collectXhsPostList(service,keyword,output,start,lookbackHours,handled,seen,2,6,false,false)) return;
+        if (output.length()-start<6 && activateXhsTab(service,"最新")) {
+            if (!collectXhsPostList(service,keyword,output,start,lookbackHours,handled,seen,7,6,false,false)) return;
         }
-        Log.i(TAG, "XHS preliminary results collected=" + preliminary + "; checking remaining results");
-        launch("com.xingin.xhs", "xhsdiscover://search/result?keyword=" + Uri.encode(keyword));
-        sleep(6500);
-        boolean newestSelected = activateXhsLatest(service);
-        Log.i(TAG, "XHS latest confirmed=" + newestSelected + " nodes=" + checkedSnapshot(service).size());
-        if (!newestSelected) {
-            Log.i(TAG, "XHS latest unavailable, reloading search once");
-            launch("com.xingin.xhs", "xhsdiscover://search/result?keyword=" + Uri.encode(keyword));
-            sleep(7500);
-            newestSelected = activateXhsLatest(service);
-            Log.i(TAG, "XHS latest retry confirmed=" + newestSelected +
-                    " nodes=" + checkedSnapshot(service).size());
-        }
-        if (!newestSelected) {
-            incomplete = true;
-            status("未确认小红书“最新”排序，已暂停本轮", true);
-            reportProgress("小红书未确认排序，任务保留");
-            return;
-        }
-        sleep(5000);
-        if (!collectXhsPostList(service, keyword, output, start, lookbackHours, handled, seen, 7, 8, false, false)) return;
-        collectXhsVideoResults(service, keyword, output, start, lookbackHours, seen, handled);
-        Log.i(TAG, "XHS collected " + (output.length() - start));
+        int current=output.length()-start;
+        if (output.length()>=AgentConfig.MAX_ITEMS || current>=8) return;
+        boolean videoTab=activateXhsTab(service,"视频");
+        // With no confirmed video tab, only explicit video cards qualify.
+        collectXhsPostList(service,keyword,output,start,lookbackHours,handled,seen,3,
+                Math.min(8,current+3),videoTab,true);
     }
 
-    private void collectXhsVideoResults(StoneAccessibilityService service, String keyword, JSONArray output,
-                                       int start, int lookbackHours, java.util.Set<String> seen, java.util.Set<String> handled) {
-        int current = output.length() - start;
-        if (current >= 8 || output.length() >= AgentConfig.MAX_ITEMS) return;
-        reportProgress("视频补采：" + keyword);
-        if(platformPaused) throw new Paused();
-        launch("com.xingin.xhs", "xhsdiscover://search/result?keyword=" + Uri.encode(keyword));
-        sleep(6500);
-        boolean videoTab = clickXhsTopControl(service, "视频");
-        if (videoTab) sleep(2800);
-        else Log.i(TAG, "XHS video tab unavailable, scanning normal results for video cards: " + compact(keyword, 24));
-        boolean latest = activateXhsLatest(service);
-        sleep(2500);
-        Log.i(TAG, "XHS video scan; tab=" + videoTab + " latest=" + latest);
-        int goal = Math.min(8, current + 3);
-        collectXhsPostList(service, keyword, output, start, lookbackHours, handled, seen, videoTab ? 3 : 7, goal, true, true);
-        Log.i(TAG, "XHS video pass added=" + (output.length() - start - current));
+    private boolean activateXhsTab(StoneAccessibilityService service,String name) {
+        List<StoneAccessibilityService.Node> nodes=xhsResults(service);
+        if (XhsGuard.selected(nodes,name,height())) return true;
+        if (!service.xhsAction(name,null)) return false;
+        sleep(2800);
+        return XhsGuard.selected(xhsResults(service),name,height());
     }
 
     private boolean collectXhsPostList(StoneAccessibilityService service, String keyword, JSONArray output,
@@ -793,15 +778,12 @@ public class AgentService extends Service {
         for (int page = 0; page < maxPages && output.length() < Math.min(AgentConfig.MAX_ITEMS, start + limit); page++) {
             int unknownTimeTried = 0;
             for (int cardTry = 0; cardTry < 12 && output.length() - start < limit; cardTry++) {
-                List<StoneAccessibilityService.Node> nodes = checkedSnapshot(service);
-
-                StoneAccessibilityService.Node card = nextXhsCard(nodes, handled, lookbackHours, false, requireVideo);
+                List<StoneAccessibilityService.Node> nodes = xhsResults(service);
+                boolean confirmedVideo = forceVideo && XhsGuard.selected(nodes,"视频",height());
+                StoneAccessibilityService.Node card = nextXhsCard(nodes, handled, lookbackHours, false, requireVideo,confirmedVideo);
                 if (card == null && unknownTimeTried < 2) {
-                    card = nextXhsCard(nodes, handled, lookbackHours, true, requireVideo);
-                    if (card != null) {
-                        unknownTimeTried++;
-                        Log.i(TAG, "XHS time unknown, verify from page: " + compact(card.text, 36));
-                    }
+                    card = nextXhsCard(nodes, handled, lookbackHours, true, requireVideo,confirmedVideo);
+                    if (card != null) unknownTimeTried++;
                 }
                 if (card == null) break;
                 String seenKey = cardKey("xhs", card.text);
@@ -814,125 +796,35 @@ public class AgentService extends Service {
                     Log.i(TAG, "XHS skip recently checked: " + compact(card.text, 36));
                     continue;
                 }
-                int cardLeft = card.hasTapBounds ? card.tapLeft : card.left;
-                int cardTop = card.hasTapBounds ? card.tapTop : card.top;
-                int cardRight = card.hasTapBounds ? card.tapRight : card.right;
-                int cardBottom = card.hasTapBounds ? card.tapBottom : card.bottom;
-                int visibleTop = Math.max(cardTop, 260);
-                int visibleBottom = Math.min(cardBottom, height() - 140);
-                if (visibleBottom - visibleTop < 120) {
-                    handled.remove(card.text);
-                    break;
+                if (!service.xhsAction("笔记卡片",card)) continue;
+                // Allow a slow transition to settle. Never retry the old screen location.
+                sleep(3000);
+                List<StoneAccessibilityService.Node> detail=xhsPage(service);
+                if (!XhsGuard.detail(detail,height())) {
+                    sleep(1500);
+                    detail=xhsPage(service);
+                    if (!XhsGuard.detail(detail,height())) {
+                        if (XhsGuard.search(detail,height())) continue;
+                        incomplete=true;
+                        return false;
+                    }
                 }
-                int tapX = (cardLeft + cardRight) / 2;
-                int tapY = (visibleTop + visibleBottom) / 2;
-                boolean nativeClicked = service.clickBounds(cardLeft, cardTop, cardRight, cardBottom);
-                boolean nativeOpened = false;
-                if (nativeClicked) {
-                    sleep(1200);
-                    nativeOpened = isXhsDetail(checkedSnapshot(service));
-                }
-                Log.i(TAG, "XHS open card: " + compact(card.text, 36) + " native=" + nativeClicked +
-                        " opened=" + nativeOpened + " @" + tapX + "," + tapY);
-                if (!nativeOpened) service.tap(tapX, tapY);
-                sleep(nativeOpened ? 1400 : 3500);
-                int beforeAdd = output.length();
-                List<StoneAccessibilityService.Node> detail = checkedSnapshot(service);
-                boolean opened = parseDetail(detail, "xhs", keyword, output, start, lookbackHours, forceVideo || card.videoHint, seenKey);
-                for (int retry = 0; !opened && retry < 2; retry++) {
-                    int retryY = retry == 0
-                            ? tapY
-                            : (retry == 1 ? Math.max(900, tapY - 180) : Math.min(height() - 140, tapY + 120));
-                    Log.i(TAG, "XHS retry open card: " + compact(card.text, 36) + " @" +
-                            tapX + "," + retryY);
-                    service.tap(tapX, retryY);
-                    sleep(retry == 0 ? 2200 : 2400);
-                    detail = checkedSnapshot(service);
-                    opened = parseDetail(detail, "xhs", keyword, output, start, lookbackHours, forceVideo || card.videoHint, seenKey);
-                }
-                if (opened) {
-                    if (output.length() == beforeAdd) markAttempt(seenKey, 15 * 60L * 60000L);
+                int beforeAdd=output.length();
+                parseDetail(detail,"xhs",keyword,output,start,lookbackHours,card.videoHint,seenKey,card);
+                if (output.length()==beforeAdd) markAttempt(seenKey,15*60000L);
+                List<StoneAccessibilityService.Node> after=xhsPage(service);
+                if (XhsGuard.detail(after,height())) {
                     service.back();
                     sleep(2500);
-                } else {
-                    Log.i(TAG, "XHS card did not open: " + compact(card.text, 40));
                 }
-                if (!ensureXhsSearchPage(service, keyword)) { incomplete=true; return false; }
-                if (!"com.xingin.xhs".equals(service.currentPackage())) return true;
+                xhsResults(service);
             }
-            if (output.length() - start >= limit) break;
-            if (!"com.xingin.xhs".equals(service.currentPackage())) break;
-            service.swipeUp(width(), height());
+            if (page+1>=maxPages || output.length()-start>=limit) break;
+            xhsResults(service);
+            service.swipeUp(width(),height());
             sleep(3500);
         }
         return true;
-    }
-
-    private boolean ensureXhsSearchPage(StoneAccessibilityService service, String keyword) {
-        for (int attempt = 0; attempt < 3; attempt++) {
-            if (isXhsSearchPage(checkedSnapshot(service))) return true;
-            service.back();
-            sleep(1600);
-        }
-        Log.i(TAG, "XHS left search results, reopening: " + compact(keyword, 30));
-        launch("com.xingin.xhs", "xhsdiscover://search/result?keyword=" + Uri.encode(keyword));
-        sleep(6500);
-        if (!activateXhsLatest(service)) {
-            status("返回小红书搜索结果失败，已跳过本轮", true);
-            reportProgress("小红书页面偏离，已安全跳过");
-            return false;
-        }
-        return true;
-    }
-
-    private boolean isXhsSearchPage(List<StoneAccessibilityService.Node> nodes) {
-        boolean search = false;
-        for (StoneAccessibilityService.Node node : nodes) {
-            String value = node.text + " " + node.desc;
-            if (node.desc.contains("评论框") || node.text.equals("说点什么...")) return false;
-            if (value.contains("搜索") || value.contains("综合") || value.contains("最新") || value.contains("筛选")) search = true;
-        }
-        return search;
-    }
-
-    private boolean activateXhsLatest(StoneAccessibilityService service) {
-        if (service.hasSelectedText("最新")) return true;
-        for (int attempt = 0; attempt < 3; attempt++) {
-            service.clickText("最新");
-            sleep(1300);
-            if (service.hasSelectedText("最新")) {
-                Log.i(TAG, "XHS latest via direct chip");
-                return true;
-            }
-        }
-        StoneAccessibilityService.Node all = findXhsAllFilter(checkedSnapshot(service));
-        if (all != null) {
-            service.tap((all.left + all.right) / 2, (all.top + all.bottom) / 2);
-            Log.i(TAG, "XHS tapped 全部 filter @" + all.left + "," + all.top + "," + all.right + "," + all.bottom);
-            sleep(1600);
-            for (int attempt = 0; attempt < 3; attempt++) {
-                service.clickText("最新");
-                sleep(1300);
-                if (service.hasSelectedText("最新")) {
-                    Log.i(TAG, "XHS latest via 全部 menu");
-                    return true;
-                }
-            }
-            service.back();
-            sleep(800);
-        }
-        return false;
-    }
-
-    private StoneAccessibilityService.Node findXhsAllFilter(List<StoneAccessibilityService.Node> nodes) {
-        StoneAccessibilityService.Node best = null;
-        for (StoneAccessibilityService.Node node : nodes) {
-            String value = node.text + " " + node.desc;
-            if (!value.contains("全部") || node.right <= node.left || node.bottom <= node.top ||
-                    node.left < 0 || node.right > width() || node.top < 140 || node.top > 1900) continue;
-            if (best == null || node.top > best.top || (node.top == best.top && node.left > best.left)) best = node;
-        }
-        return best;
     }
 
     private void collectDouyin(String keyword, JSONArray output, int lookbackHours) {
@@ -986,11 +878,11 @@ public class AgentService extends Service {
                 sleep(4000);
                 int beforeAdd = output.length();
                 List<StoneAccessibilityService.Node> detail = checkedSnapshot(service);
-                boolean opened = parseDetail(detail, "dy", keyword, output, start, lookbackHours, true, seenKey);
+                boolean opened = parseDetail(detail, "dy", keyword, output, start, lookbackHours, true, seenKey, null);
                 for (int retry = 0; !opened && retry < 2; retry++) {
                     sleep(1500);
                     detail = checkedSnapshot(service);
-                    opened = parseDetail(detail, "dy", keyword, output, start, lookbackHours, true, seenKey);
+                    opened = parseDetail(detail, "dy", keyword, output, start, lookbackHours, true, seenKey, null);
                 }
                 if (opened) {
                     if (output.length() == beforeAdd) markAttempt(seenKey, 6 * 60L * 60000L);
@@ -1009,7 +901,7 @@ public class AgentService extends Service {
         Log.i(TAG, "DY collected " + (output.length() - start));
     }
 
-    private boolean blocked(List<StoneAccessibilityService.Node> nodes) {
+    static boolean blocked(List<StoneAccessibilityService.Node> nodes) {
         for (StoneAccessibilityService.Node node : nodes) {
             String value = node.text + " " + node.desc;
             if (value.contains("访问过于频繁") || value.contains("操作过于频繁") || value.contains("请完成下列验证") || value.contains("拖动完成上方拼图") || value.contains("验证码") ||
@@ -1037,10 +929,12 @@ public class AgentService extends Service {
     }
 
     private boolean parseDetail(List<StoneAccessibilityService.Node> all, String platform, String keyword,
-                                JSONArray output, int platformStart, int lookbackHours, boolean videoHint, String clientKey) {
-        boolean detail = false;
+                                JSONArray output, int platformStart, int lookbackHours, boolean videoHint, String clientKey, StoneAccessibilityService.Node card) {
+        boolean xhs="xhs".equals(platform);
+        boolean detail=xhs && XhsGuard.detail(all,height());
+        if (xhs && !detail) return false;
         for (StoneAccessibilityService.Node node : all) {
-            if ("xhs".equals(platform) && (node.desc.contains("评论框") || node.desc.matches("^点赞\\s+.*"))) detail = true;
+            if (xhs && XhsGuard.video(node)) videoHint=true;
             if ("dy".equals(platform) && node.desc.contains("喜欢") && (node.text.startsWith("@") || node.desc.contains("发布时间") || node.desc.contains("评论"))) detail = true;
             if ("dy".equals(platform) && node.text.startsWith("@") && node.text.length() > 2) detail = true;
         }
@@ -1052,12 +946,15 @@ public class AgentService extends Service {
         for (StoneAccessibilityService.Node node : all) {
             String desc = node.desc;
             String text = node.text;
+            if (xhs && videoHint && text.startsWith("@") && text.length()>1 && text.length()<=50 && !desc.contains("评论"))
+                author=text.substring(1).trim();
+            if (xhs && when.isEmpty() && isCardDate(text) && !desc.contains("评论")) when=text;
             String fromDesc = extractWhen(desc);
             if (!fromDesc.isEmpty() && !desc.contains("评论") && (desc.contains("发布") ||
                     (when.isEmpty() && desc.trim().startsWith(fromDesc)))) when = fromDesc;
             if ("xhs".equals(platform) && text.equals("关注") && desc.isEmpty()) continue;
             if ("dy".equals(platform) && text.startsWith("@") && text.length() > 2 && author.isEmpty()) author = text.substring(1).trim();
-            if ("xhs".equals(platform) && author.isEmpty() && !text.isEmpty() && node.top < 500 &&
+            if (xhs && author.isEmpty() && !text.isEmpty() && node.top < 500 && !isTime(text) && !XhsGuard.social(node) &&
                     !xhsChrome(text) && !text.equals("关注") && text.length() <= 50) author = text.trim();
             Matcher likeMatcher = Pattern.compile("(?:点赞|喜欢)\\s*([0-9.,]+万?)").matcher(desc);
             if (likeMatcher.find()) likes = Math.max(likes, count(likeMatcher.group(1)));
@@ -1067,7 +964,8 @@ public class AgentService extends Service {
             if (favoriteMatcher.find()) favorites = Math.max(favorites, count(favoriteMatcher.group(1)));
             Matcher shareMatcher = Pattern.compile("分享\\s*([0-9.,]+万?)").matcher(desc);
             if (shareMatcher.find()) shares = Math.max(shares, count(shareMatcher.group(1)));
-            if (!text.isEmpty() && node.top >= 1200 && !text.matches("^[0-9.万]+$") &&
+            if (xhs && videoHint && (text.equals("播放视频") || text.equals("暂停播放") || text.equals("分享") || text.equals("复制链接"))) continue;
+            if (!text.isEmpty() && (xhs && videoHint ? node.top >= height()*0.4 && !XhsGuard.social(node) && !isTime(text) && !text.startsWith("@") : node.top >= 1200) && !text.matches("^[0-9.万]+$") &&
                     !text.equals("关注") && !text.equals("说点什么...") && !text.equals("全屏观看") &&
                     !text.equals("个人观点，仅供参考") && !text.equals("相关搜索") && !text.startsWith("爱评论") &&
                     !text.startsWith("点击查看更多") && !text.startsWith("搜你想看的") && !text.equals("搜索") &&
@@ -1075,6 +973,11 @@ public class AgentService extends Service {
                 if (title.isEmpty()) title = text;
                 if (text.length() > bodyLength) { body = text; bodyLength = text.length(); }
             }
+        }
+        if (xhs && card!=null && when.isEmpty()) when=card.noteDate;
+        if (xhs && videoHint && card!=null) {
+            if (author.isEmpty()) author="未识别";
+            title=card.text;
         }
         if (!when.isEmpty() && title.isEmpty() && !body.isEmpty()) title = compact(body, 60);
         boolean timeAllowed = when.isEmpty() ? "xhs".equals(platform) : isWithinWindow(when, lookbackHours);
@@ -1094,13 +997,6 @@ public class AgentService extends Service {
             }
         }
         return true;
-    }
-
-    private boolean isXhsDetail(List<StoneAccessibilityService.Node> all) {
-        for (StoneAccessibilityService.Node node : all) {
-            if (node.desc.contains("评论框") || node.desc.matches("^点赞\\s+.*")) return true;
-        }
-        return false;
     }
 
     private boolean looksLikeUiText(String value) {
@@ -1173,76 +1069,61 @@ public class AgentService extends Service {
     private String extractShareUrl(String platform) {
         StoneAccessibilityService service = StoneAccessibilityService.get();
         if (service == null) return "";
-        List<StoneAccessibilityService.Node> before = checkedSnapshot(service);
-        boolean tapped = false;
-        for (StoneAccessibilityService.Node node : before) {
-            if (node.desc.contains("分享") || node.text.contains("分享")) {
-                service.tap((node.left + node.right) / 2, (node.top + node.bottom) / 2);
-                tapped = true;
-                break;
-            }
-        }
-        if (!tapped && "xhs".equals(platform)) {
-            service.tap(Math.round(width() * 0.93f), Math.round(height() * 0.065f));
-            tapped = true;
-        }
-        if (!tapped) return "";
-        sleep(1800);
-        boolean copied = service.clickText("复制链接");
-        if (!copied) {
-            List<StoneAccessibilityService.Node> sheet = checkedSnapshot(service);
-            for (StoneAccessibilityService.Node node : sheet) {
-                if (node.desc.contains("复制链接") || node.text.contains("复制链接")) {
-                    service.tap((node.left + node.right) / 2, (node.top + node.bottom) / 2);
-                    copied = true;
+        if ("xhs".equals(platform)) {
+            if (!XhsGuard.detail(xhsPage(service),height()) || !service.xhsAction("分享",null)) return "";
+            sleep(1800);
+            xhsPage(service);
+            if (!service.xhsAction("复制链接",null)) return "";
+        } else {
+            boolean tapped=false;
+            for (StoneAccessibilityService.Node node : checkedSnapshot(service)) {
+                if (node.contains("分享")) {
+                    tapped=service.tap((node.left+node.right)/2,(node.top+node.bottom)/2);
                     break;
                 }
             }
-        }
-        if (!copied) {
-            service.back();
-            sleep(1000);
-            return "";
+            if(!tapped)return "";
+            sleep(1800);
+            if(!service.clickText("复制链接")){
+                service.back();
+                sleep(1000);
+                return "";
+            }
         }
         sleep(1200);
         String clipboard = ClipboardBus.read(this);
+        // The temporary clipboard Activity delivers just before finish(). Wait for it to close.
+        if ("xhs".equals(platform)) {
+            for (int i=0; i<8 && getPackageName().equals(service.currentPackage()); i++) sleep(150);
+            xhsPage(service);
+        }
         Matcher matcher = Pattern.compile("https://[^\\s，。]+").matcher(clipboard);
         while (matcher.find()) {
             String value = matcher.group();
-            if (("xhs".equals(platform) && (value.contains("xhslink.com") || value.contains("xiaohongshu.com"))) ||
+            if (("xhs".equals(platform) && XhsGuard.noteLink(value)) ||
                     ("dy".equals(platform) && (value.contains("douyin.com") || value.contains("iesdouyin.com")))) {
 
                 return value;
             }
         }
-        Log.i(TAG, "direct url unavailable: " + compact(clipboard, 80));
+        Log.i(TAG, "No verified note link");
         return "";
-    }
-
-    private boolean clickXhsTopControl(StoneAccessibilityService service, String label) {
-        for (StoneAccessibilityService.Node node : checkedSnapshot(service)) {
-            String value = !node.text.isEmpty() ? node.text : node.desc;
-            if (!label.equals(value) || node.right <= node.left || node.bottom <= node.top ||
-                    node.left < 0 || node.right > width() || node.top < 180 || node.top > 850) continue;
-            Log.i(TAG, "XHS top control " + label + " @" + node.left + "," + node.top + "," +
-                    node.right + "," + node.bottom);
-            return service.tap((node.left + node.right) / 2, (node.top + node.bottom) / 2);
-        }
-        return false;
     }
 
     private StoneAccessibilityService.Node nextXhsCard(List<StoneAccessibilityService.Node> all,
                                                         java.util.Set<String> handled, int lookbackHours,
-                                                        boolean allowUnknownTime, boolean requireVideo) {
+                                                        boolean allowUnknownTime, boolean requireVideo, boolean videoTab) {
         StoneAccessibilityService.Node unknownTime = null;
         for (StoneAccessibilityService.Node titleNode : all) {
             titleNode.videoHint = false;
-            if (titleNode.text.isEmpty() || titleNode.clickable || titleNode.top < 700 ||
+            titleNode.noteDate = "";
+            if (titleNode.text.isEmpty() || titleNode.top < height()*0.20 ||
                     titleNode.right + titleNode.bottom == 0 || handled.contains(titleNode.text)) continue;
             if (titleNode.bottom < 270 || titleNode.top > height() - 140 ||
                     titleNode.bottom - titleNode.top < 20) continue;
             String title = titleNode.text;
             if (xhsChrome(title) || isTime(title) || NUMERIC.matcher(title).matches() || title.length() < 4) continue;
+            if (XhsGuard.social(titleNode) || !XhsGuard.noteCard(all,titleNode,width(),height())) continue;
             boolean inSuggestionSection = false;
             for (StoneAccessibilityService.Node marker : all) {
                 String markerText = marker.text;
@@ -1254,38 +1135,25 @@ public class AgentService extends Service {
                 }
             }
             if (inSuggestionSection) continue;
-            int column = (titleNode.left + titleNode.right) / 2 < width() / 2 ? 0 : 1;
-            boolean live = false;
+            boolean hasFooterTime=false, hasOldTime=false, isVideo=videoTab;
             for (StoneAccessibilityService.Node node : all) {
-                int otherColumn = (node.left + node.right) / 2 < width() / 2 ? 0 : 1;
-                boolean sameCard = sharesCardBounds(node, titleNode);
-                if (otherColumn == column && node.text.equals("直播中") &&
-                        (sameCard || (node.top >= titleNode.top - 800 && node.top <= titleNode.top + 40))) {
-                    live = true;
-                    break;
+                if (!XhsGuard.inside(node,titleNode)) continue;
+                if (isCardDate(node.text)) {
+                    if (isWithinWindow(node.text,lookbackHours)) {
+                        if(hasFooterTime && !titleNode.noteDate.equals(node.text))hasOldTime=true;
+                        hasFooterTime=true;
+                        titleNode.noteDate=node.text;
+                    }
+                    else hasOldTime=true;
                 }
+                if (XhsGuard.video(node)) isVideo=true;
             }
-            boolean hasFooterTime = false, hasOldTime = false, isAd = false, isVideo = false;
-            for (StoneAccessibilityService.Node node : all) {
-                int otherColumn = (node.left + node.right) / 2 < width() / 2 ? 0 : 1;
-                boolean nearCard = sharesCardBounds(node, titleNode) ||
-                        (node.top >= titleNode.top - 320 && node.top <= titleNode.bottom + 360);
-                if (otherColumn == column && nearCard && isCardDate(node.text)) {
-                    if (isWithinWindow(node.text, lookbackHours)) hasFooterTime = true;
-                    else hasOldTime = true;
-                }
-                if (otherColumn == column && nearCard) {
-                    String value = node.text + " " + node.desc;
-                    if (value.contains("广告") || value.contains("立即查看") || value.startsWith("了解") || value.contains("进店")) isAd = true;
-                    if (value.contains("视频") || node.text.matches("^[0-9]{1,2}:[0-9]{2}$") || node.cls.toLowerCase(Locale.ROOT).contains("video")) isVideo = true;
-                }
-            }
-            if (requireVideo && !isVideo) continue;
-            if (!live && !isAd && hasFooterTime) {
+            if (hasOldTime || (requireVideo && !isVideo)) continue;
+            if (hasFooterTime) {
                 titleNode.videoHint = isVideo;
                 return titleNode;
             }
-            if (!live && !isAd && !hasOldTime && unknownTime == null) unknownTime = titleNode;
+            if (unknownTime == null) unknownTime = titleNode;
             if (unknownTime == titleNode) titleNode.videoHint = isVideo;
         }
         return allowUnknownTime ? unknownTime : null;
