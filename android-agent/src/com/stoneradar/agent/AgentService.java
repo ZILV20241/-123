@@ -626,9 +626,9 @@ public class AgentService extends Service {
         int start = output.length();
         java.util.Set<String> handled = new java.util.HashSet<>();
         java.util.Set<String> seen = loadSeenCards();
-        if (!collectXhsPostList(service, keyword, output, start, lookbackHours, handled, seen, 2, 5, false, false)) return;
+        if (!collectXhsPostList(service, keyword, output, start, lookbackHours, handled, seen, 2, 6, false, false)) return;
         int preliminary = output.length() - start;
-        if (preliminary >= 5) {
+        if (preliminary >= 8) {
             Log.i(TAG, "XHS preliminary results collected=" + preliminary + "; reached per-keyword target");
             reportProgress("采集完成：" + keyword + " · 综合结果" + preliminary + "条");
             collectXhsVideoResults(service, keyword, output, start, lookbackHours, seen);
@@ -640,13 +640,21 @@ public class AgentService extends Service {
         boolean newestSelected = activateXhsLatest(service);
         Log.i(TAG, "XHS latest confirmed=" + newestSelected + " nodes=" + service.snapshot().size());
         if (!newestSelected) {
+            Log.i(TAG, "XHS latest unavailable, reloading search once");
+            launch("com.xingin.xhs", "xhsdiscover://search/result?keyword=" + Uri.encode(keyword));
+            sleep(7500);
+            newestSelected = activateXhsLatest(service);
+            Log.i(TAG, "XHS latest retry confirmed=" + newestSelected +
+                    " nodes=" + service.snapshot().size());
+        }
+        if (!newestSelected) {
             status("未确认小红书“最新”排序，已跳过本轮", true);
             reportProgress("小红书未确认“最新”排序，已跳过");
             collectXhsVideoResults(service, keyword, output, start, lookbackHours, seen);
             return;
         }
         sleep(5000);
-        if (!collectXhsPostList(service, keyword, output, start, lookbackHours, handled, seen, 5, 5, false, false)) return;
+        if (!collectXhsPostList(service, keyword, output, start, lookbackHours, handled, seen, 7, 8, false, false)) return;
         collectXhsVideoResults(service, keyword, output, start, lookbackHours, seen);
         Log.i(TAG, "XHS collected " + (output.length() - start));
     }
@@ -714,10 +722,15 @@ public class AgentService extends Service {
                 int tapX = (cardLeft + cardRight) / 2;
                 int tapY = (visibleTop + visibleBottom) / 2;
                 boolean nativeClicked = service.clickBounds(cardLeft, cardTop, cardRight, cardBottom);
+                boolean nativeOpened = false;
+                if (nativeClicked) {
+                    sleep(1200);
+                    nativeOpened = isXhsDetail(service.snapshot());
+                }
                 Log.i(TAG, "XHS open card: " + compact(card.text, 36) + " native=" + nativeClicked +
-                        " @" + tapX + "," + tapY);
-                if (!nativeClicked) service.tap(tapX, tapY);
-                sleep(3500);
+                        " opened=" + nativeOpened + " @" + tapX + "," + tapY);
+                if (!nativeOpened) service.tap(tapX, tapY);
+                sleep(nativeOpened ? 1400 : 3500);
                 int beforeAdd = output.length();
                 List<StoneAccessibilityService.Node> detail = service.snapshot();
                 boolean opened = parseDetail(detail, "xhs", keyword, output, start, lookbackHours, forceVideo || card.videoHint, seenKey);
@@ -1006,6 +1019,13 @@ public class AgentService extends Service {
         return true;
     }
 
+    private boolean isXhsDetail(List<StoneAccessibilityService.Node> all) {
+        for (StoneAccessibilityService.Node node : all) {
+            if (node.desc.contains("评论框") || node.desc.matches("^点赞\\s+.*")) return true;
+        }
+        return false;
+    }
+
     private boolean looksLikeUiText(String value) {
         return value.matches("^共\\s*[0-9]+\\s*条评论$") || value.equals("广告") || value.equals("立即查看") ||
                 value.equals("了解详情") || value.equals("相关推荐") || value.equals("猜你喜欢");
@@ -1159,6 +1179,17 @@ public class AgentService extends Service {
                     titleNode.bottom - titleNode.top < 20) continue;
             String title = titleNode.text;
             if (xhsChrome(title) || isTime(title) || NUMERIC.matcher(title).matches() || title.length() < 4) continue;
+            boolean inSuggestionSection = false;
+            for (StoneAccessibilityService.Node marker : all) {
+                String markerText = marker.text;
+                if ((markerText.contains("大家都在搜") || markerText.contains("猜你想搜") ||
+                        markerText.contains("搜索发现")) &&
+                        marker.top <= titleNode.top && titleNode.top - marker.bottom <= 1400) {
+                    inSuggestionSection = true;
+                    break;
+                }
+            }
+            if (inSuggestionSection) continue;
             int column = (titleNode.left + titleNode.right) / 2 < width() / 2 ? 0 : 1;
             boolean live = false;
             for (StoneAccessibilityService.Node node : all) {
