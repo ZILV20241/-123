@@ -2021,8 +2021,11 @@ function Workspace({ info, init, logout }) {
               {data.alerts.some((a) => a.status === "待确认") && <em />}
             </button>
             <button onClick={() => toggle(!menu)} aria-label="账号菜单">
-              <span className="avatar">
-                <UserRound />
+              <span className="avatar zero-avatar">
+                <img
+                  src={import.meta.env.BASE_URL + "artwork/zero-avatar.webp"}
+                  alt=""
+                />
               </span>
               <span>
                 {preview
