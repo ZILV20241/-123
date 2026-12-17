@@ -18,6 +18,7 @@ import android.widget.TextView;
 
 public class MainActivity extends Activity {
     private TextView status;
+    private Button resume;
     private TextView detail;
     private final Handler handler = new Handler();
     private final Runnable refresher = new Runnable() {
@@ -104,6 +105,17 @@ public class MainActivity extends Activity {
         access.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         actions.addView(access, weightWrap());
 
+        resume = new Button(this);
+        resume.setText("验证已完成 · 确认恢复");
+        resume.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
+                .setMessage("请先在平台完成验证并确认有权继续采集。现在恢复未完成的任务？")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确认恢复", (dialog, which) -> {
+                    getSharedPreferences("stone_agent", MODE_PRIVATE).edit().putBoolean("confirm_resume",true).commit();
+                    startAgent();
+                }).show());
+        root.addView(resume,matchWrap());
+
         TextView help = new TextView(this);
         help.setText("使用说明\n\n1. 点击“开启无障碍权限”，在系统页面启用“舆镜采集端”。\n2. 返回本页，服务会自动开始。\n3. 手机只需连接 Wi-Fi 或移动网络即可向腾讯云同步。\n4. 采集关键词、整轮间隔和帖子时间范围均由云端配置。\n5. 待机时可正常关屏；轮次开始时自动亮屏，整轮完成后释放屏幕。\n6. 遇到登录页、验证码或安全密码锁时，采集会暂停并等待人工处理。\n7. 请保持采集账号为已授权账号，只读取公开搜索结果。");
         help.setTextColor(Color.rgb(86, 101, 127));
@@ -145,7 +157,10 @@ public class MainActivity extends Activity {
         SharedPreferences prefs = getSharedPreferences("stone_agent", MODE_PRIVATE);
         boolean access = StoneAccessibilityService.isConnected();
         String current = prefs.getString("status", "正在启动");
-        status.setText(current);
+        boolean blocked = prefs.getLong("blocked_until",0)>0;
+        resume.setVisibility(blocked ? View.VISIBLE : View.GONE);
+        status.setText(blocked ? "等待人工确认 · "+prefs.getString("block_reason","") :
+            prefs.getBoolean("platform_paused",false) ? "平台暂停 · 请查看采集管理" : current);
         status.setTextColor(access ? Color.rgb(22, 150, 106) : Color.rgb(211, 86, 73));
         String keywords = prefs.getString("keywords", "石头科技\n石头扫地机器人\n石头洗地机");
         long interval = prefs.getLong("collect_interval_seconds", 900L);
@@ -155,7 +170,9 @@ public class MainActivity extends Activity {
                 "\n采集间隔：" + (interval / 60L) + " 分钟" +
                 "\n关键词：" + keywords.replace("\n", "、") +
                 "\n最近心跳：" + heartbeat +
-                "\n最近采集：" + lastCollect);
+                "\n最近采集：" + lastCollect +
+                "\n待上传：" + prefs.getInt("queued",0) + " · 本地隔离：" + prefs.getInt("invalid_count",0) +
+                "\n上传回执：" + prefs.getString("upload_status","尚无回执"));
     }
 
     @Override protected void onResume() {

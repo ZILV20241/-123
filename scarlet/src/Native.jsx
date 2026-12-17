@@ -1,3 +1,4 @@
+import { Intake } from "./Intake";
 import { DeviceHealth } from "./Studio";
 import React, { useState, useEffect } from "react";
 import { send, steps, departments } from "./api";
@@ -109,6 +110,7 @@ export function NativeDevices({ ctx }) {
         <h1>采集管理</h1>
         <span className="space" />
       </div>
+      {!ctx.info.manageDisabled && <Intake ctx={ctx} />}
       <section className="panel">
         <h3>关键词轮次采集</h3>
         <form

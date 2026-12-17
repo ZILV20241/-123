@@ -1883,3 +1883,17 @@ button.summary {
   margin-right: 5px;
   overflow-wrap: anywhere;
 }
+.intake details {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  overflow-wrap: anywhere;
+}
+.intake summary {
+  cursor: pointer;
+}
+.intake summary b {
+  color: var(--red);
+}
+.intake label, .intake input {
+  max-width: 100%;
+}

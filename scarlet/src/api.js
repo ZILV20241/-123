@@ -41,6 +41,7 @@ async function request(path, body) {
   }
   return data;
 }
+export const loadIntake = () => request("console?view=intake");
 export async function send(op, value) {
   if (verify) throw Error("当前为只读验收版，未向服务器写入");
   const response = await request("console", { op, value });

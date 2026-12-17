@@ -29,9 +29,11 @@ backfill.items[0].url='https://www.xiaohongshu.com/explore/example-note'
 assert.equal((await (await push(backfill)).json()).duplicates,2)
 assert.equal(JSON.parse(sql.prepare("SELECT data FROM posts WHERE id='xhs:note-1001'").get().data).url,backfill.items[0].url)
 const noUrl=structuredClone(example)
+noUrl.items=noUrl.items.slice(0,1)
 delete noUrl.items[0].url
 assert.equal((await push(noUrl)).status,400)
 const badDomain=structuredClone(example)
+badDomain.items=badDomain.items.slice(0,1)
 badDomain.items[0].url='https://example.com/fake-note'
 assert.equal((await push(badDomain)).status,400)
 const promo=structuredClone(example)
@@ -48,7 +50,7 @@ assert.equal(staleResult.inserted,0)
 assert.equal(staleResult.rejected,1)
 first.items[1].sourceId='other'
 first.items[1].parentId='absent'
-assert.equal((await push(first)).status,400)
+assert.equal((await (await push(first)).json()).results[1].status,'invalid')
 sql.exec('UPDATE devices SET active=0')
 assert.equal((await push(example)).status,401)
 for(let [text,model,issue,mood] of [['G20S Ultra 基站漏水','G20S Ultra','基站漏水',2],['p20pro 避障失灵','P20 Pro','避障',2],['A20 洗地机没有异味','A20','异味',0],['G20S 发生断连','G20S','App 断连',2]]){

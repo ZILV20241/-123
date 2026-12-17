@@ -34,7 +34,13 @@ send_json() {
     if [ -n "$collect_interval" ] && [ "$collect_interval" -ge 300 ] && [ "$collect_interval" -le 86400 ]; then
       printf '%s\n' "$collect_interval" > "$COLLECT_INTERVAL_FILE.tmp" && mv "$COLLECT_INTERVAL_FILE.tmp" "$COLLECT_INTERVAL_FILE"
     fi
-    log "UPLOAD_OK $response"
+    if printf '%s' "$response" | grep -q '"pause":{'; then
+      mkdir -p /data/local/tmp/stone-collector
+      : > /data/local/tmp/stone-collector/platform-pause
+    elif printf '%s' "$response" | grep -q '"pause":null'; then
+      rm -f /data/local/tmp/stone-collector/platform-pause
+    fi
+    log "UPLOAD_OK"
     return 0
   fi
   log "UPLOAD_FAILED $response"
@@ -69,7 +75,7 @@ while true; do
 
     if [ -n "$size" ] && [ "$size" -gt 2 ] && [ "$size" -le "$MAX_BYTES" ] && [ "$current_hash" != "$previous_hash" ]; then
       items=$(cat "$DATA_FILE")
-      payload=$(printf '{"deviceId":"%s","task":"手机直连腾讯云","items":%s}' "$DEVICE_ID" "$items")
+      payload=$(printf '{"protocol":2,"deviceId":"%s","task":"手机直连腾讯云","items":%s}' "$DEVICE_ID" "$items")
       if send_json "$payload"; then
         printf '%s\n' "$current_hash" > "$STATE_FILE"
       fi

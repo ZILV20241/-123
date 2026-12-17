@@ -1,7 +1,7 @@
 import {audit,historyPage,zeroRead} from '@/lib/zero'
 import {env} from 'cloudflare:workers'
 import {z} from 'zod'
-import {id,digest,reply,fail,polishSummaries,repairCovers} from '@/lib/gateway'
+import {id,digest,reply,fail,decideReview,platformPause,resumePlatform,polishSummaries,repairCovers} from '@/lib/gateway'
 import {defaults,states,defaultKeywords,defaultCollectIntervalSeconds} from '@/lib/core'
 import {readSession} from '@/lib/auth'
 import {briefMessage} from '@/lib/zero-message'
@@ -24,6 +24,11 @@ export async function GET(req){
  if(!session)return fail('请先登录',401)
  const p=new URL(req.url).searchParams,cursor=Number(p.get('cursor'))||0
  if(p.get("view")==="zero" && p.has("before"))return reply(await historyPage(query,p))
+ if(p.get('view')==='intake'){
+   if(session.role!=='admin')return fail('仅管理员可复核',403)
+   const rows=await query("SELECT data FROM records WHERE id GLOB 'review:*' ORDER BY rowid LIMIT 21").all()
+   return reply({pause:await platformPause(env.DB),more:rows.results.length>20,rows:rows.results.slice(0,20).map(row=>JSON.parse(row.data))})
+ }
  let rec=(await query("SELECT * FROM records WHERE id LIKE 'live:%'").all()).results
  let rawKeywords=defaultKeywords
  let data={zeroActions:true,rules:defaults,keywords:[],collectIntervalSeconds:defaultCollectIntervalSeconds,collectionWindow:{startHour:8,endHour:24},collectNow:null,tickets:[],devices:(await query('SELECT id,name,frequency,beat,hint,task,active,received FROM devices ORDER BY rowid DESC').all()).results,ai:!!(env.DEEPSEEK_API_KEY&&env.DEEPSEEK_MODEL),feishu:feishuConfig(env)}
@@ -53,6 +58,8 @@ export async function POST(req){
  }catch(e){return fail(e instanceof z.ZodError?'参数不符合要求，请检查必填项和数值范围':'操作失败，请稍后重试')}
  async function apply(op,value){
  const prefix='live:'
+ if(op==='reviewItem')return decideReview(env.DB,value)
+ if(op==='resumePlatform')return resumePlatform(env.DB,value)
  if(op==='briefPush'){
    const count=z.number().int().nonnegative().max(1e9)
    const v=z.object({at:z.number().int().positive(),total:count,negative:count,pending:count,active:count}).strict().parse(value)

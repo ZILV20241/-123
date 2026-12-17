@@ -63,7 +63,12 @@ public class AgentService extends Service {
     private volatile String immediateWord = "";
     private volatile boolean immediateRound = false;
     private volatile boolean roundActive = false;
-    private Thread worker;
+    private Thread worker, uploader;
+    private UploadQueue uploads;
+    private volatile boolean platformPaused;
+    private boolean incomplete;
+    private long retryKeywordAt;
+    private static final class Paused extends RuntimeException {}
     private PowerManager.WakeLock cpuLock;
     private PowerManager.WakeLock screenLock;
     private KeyguardManager.KeyguardLock keyguardLock;
@@ -119,12 +124,20 @@ public class AgentService extends Service {
         createChannel();
         startForeground(NOTIFICATION_ID, notification("正在启动采集服务"));
         acquirePower();
+        uploads = new UploadQueue(prefs);
+        platformPaused = prefs.getBoolean("platform_paused", false);
+        immediateWord = prefs.getString("immediate_word", "");
+        immediateRound = prefs.getBoolean("immediate_round", false);
+        if (blockedUntil > 0) blockedUntil = Long.MAX_VALUE;
+        restoreRound();
+        uploader = new Thread(this::uploadLoop, "StoneRadarUploads");
+        uploader.start();
         worker = new Thread(this::runLoop, "StoneRadarWorker");
         worker.start();
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_ROUND_DUE.equals(intent.getAction())) {
+        if (blockedUntil==0 && !platformPaused && intent != null && ACTION_ROUND_DUE.equals(intent.getAction())) {
             long now = System.currentTimeMillis();
             roundDue = roundDue > 0L ? Math.min(roundDue, now) : now;
             wakeScreen();
@@ -139,6 +152,7 @@ public class AgentService extends Service {
     @Override public void onDestroy() {
         active = false;
         if (worker != null) worker.interrupt();
+        if (uploader != null) uploader.interrupt();
         releasePower();
         super.onDestroy();
     }
@@ -231,24 +245,23 @@ public class AgentService extends Service {
         while (active) {
             long now = System.currentTimeMillis();
             try {
-                if (blockedUntil > 0L && now >= blockedUntil) {
-                    blockedUntil = 0L;
-                    blockReason = "";
-                    prefs.edit().remove("blocked_until").remove("block_reason").apply();
-                    status("风控冷却结束，恢复自动采集", true);
-                    reportProgress("风控冷却结束，恢复采集");
+                if (blockedUntil != 0 && prefs.getBoolean("confirm_resume",false)) {
+                    prefs.edit().remove("confirm_resume").remove("blocked_until").remove("block_reason").commit();
+                    blockedUntil = 0;
+                    status("人工确认完成，恢复任务", true);
                 }
                 if (now >= nextHeartbeat) {
                     try {
                         JSONObject response = postItems(new JSONArray(), null);
                         applyConfig(response);
                         prefs.edit().putString("last_heartbeat", time()).apply();
-                        status(blockedUntil > now ? "风控暂停至 " + timeAt(blockedUntil) + " · " + (blockReason.isEmpty() ? "等待人工验证" : blockReason) : !withinCollectionWindow(now) ? "非采集时段 · 心跳正常 · " + time() : "心跳正常 · " + time(), false);
+                        status(blockedUntil > now ? "暂停 · 等待人工确认" : !withinCollectionWindow(now) ? "非采集时段 · 心跳正常 · " + time() : "心跳正常 · " + time(), false);
                     } catch (Exception error) {
                         status("心跳失败：" + shortError(error), true);
                         Log.e(TAG, "heartbeat", error);
                     }
                     nextHeartbeat = now + AgentConfig.HEARTBEAT_MILLIS;
+                    nextCommandPoll = now + 5000L;
                 }
                 if (now >= nextCommandPoll) {
                     try {
@@ -260,25 +273,35 @@ public class AgentService extends Service {
                     nextCommandPoll = now + 5000L;
                 }
 
+                if (platformPaused || blockedUntil != 0 || now < retryKeywordAt) {
+                    releaseCpu();
+                    allowScreenSleep();
+                    Thread.sleep(1000L);
+                    continue;
+                }
                 if (immediateRound && !roundActive && now >= blockedUntil) {
                     wakeScreen();
                     if (StoneAccessibilityService.isConnected()) beginRound(now, "立即采集整轮");
                 }
                 if (!immediateWord.isEmpty() && now >= blockedUntil && StoneAccessibilityService.isConnected()) {
                     String word = immediateWord;
-                    immediateWord = "";
+
                     KeywordPlan plan = findPlan(word);
                     boolean standalone = !roundActive;
                     if (standalone) {
                         wakeScreen();
                         holdCpu();
                     }
-                    runCollection(word, plan == null ? 0 : plan.lookbackHours);
+                    if (runCollection(word, plan == null ? 0 : plan.lookbackHours)) {
+                        immediateWord = "";
+                        prefs.edit().remove("immediate_word").commit();
+                    }
                     if (standalone) {
                         releaseCpu();
                         allowScreenSleep();
                     }
                 }
+                if (platformPaused || blockedUntil != 0 || now < retryKeywordAt) continue;
                 if (!roundActive && now >= roundDue && now >= blockedUntil && !withinCollectionWindow(now)) {
                     long next = nextCollectionStart(now);
                     roundDue = next;
@@ -293,19 +316,24 @@ public class AgentService extends Service {
                 }
                 if (roundActive && now >= blockedUntil) {
                     if (!withinCollectionWindow(now)) {
+                        releaseCpu(); allowScreenSleep();
                         status("到达停止时段，剩余关键词将在下个采集时段继续", false);
                     } else if (!StoneAccessibilityService.isConnected()) {
                         status("等待开启无障碍权限", true);
-                        reportProgress("等待开启无障碍权限");
+                        releaseCpu(); allowScreenSleep();
                     } else if (!roundQueue.isEmpty()) {
-                        KeywordPlan plan = roundQueue.remove(0);
-                        runCollection(plan.text, plan.lookbackHours);
+                        holdCpu(); wakeScreen();
+                        KeywordPlan plan = roundQueue.get(0);
+                        KeywordPlan current = findPlan(plan.text);
+                        if (current != null && current.enabled && !runCollection(current.text, current.lookbackHours)) continue;
+                        roundQueue.remove(0);
+                        checkpointRound();
                         if (roundQueue.isEmpty()) {
                             roundActive = false;
                             releaseCpu();
                             allowScreenSleep();
-                            status("整轮采集完成 · " + time(), true);
-                            reportProgress("整轮采集完成 · " + loadPlans().stream().filter(p -> p.enabled).count() + "个关键词");
+                            status("整轮扫描结束 · " + time(), true);
+                            reportProgress("整轮扫描结束 · " + loadPlans().stream().filter(p -> p.enabled).count() + "个关键词 · 待上传" + prefs.getInt("queued",0));
                         }
                     }
                 }
@@ -324,6 +352,10 @@ public class AgentService extends Service {
         roundQueue.clear();
         for (KeywordPlan plan : loadPlans()) if (plan.enabled) roundQueue.add(plan);
         if (roundQueue.isEmpty()) {
+            immediateRound=false;
+            roundDue=now+Math.max(300L,prefs.getLong("collect_interval_seconds",AgentConfig.DEFAULT_COLLECT_INTERVAL_SECONDS))*1000L;
+            prefs.edit().remove("immediate_round").putLong("round_due",roundDue).commit();
+            scheduleRoundAlarm(roundDue);
             allowScreenSleep();
             return;
         }
@@ -334,6 +366,8 @@ public class AgentService extends Service {
         long intervalSeconds = prefs.getLong("collect_interval_seconds", AgentConfig.DEFAULT_COLLECT_INTERVAL_SECONDS);
         roundDue = now + Math.max(300L, intervalSeconds) * 1000L;
         prefs.edit().putLong("round_due", roundDue).putLong("round_started_at", now).apply();
+        checkpointRound();
+        prefs.edit().remove("immediate_round").commit();
         scheduleRoundAlarm(roundDue);
         status(label + " · " + roundQueue.size() + " 个关键词", true);
         reportProgress(label + " · " + roundQueue.size() + "个关键词");
@@ -399,8 +433,14 @@ public class AgentService extends Service {
             String handled = prefs.getString("handled_collect_command", "");
             boolean roundCommand = "round".equals(mode) || "__ROUND__".equals(word);
             boolean keywordCommand = !roundCommand && !word.isEmpty();
-            if (!id.isEmpty() && (roundCommand || keywordCommand) && !id.equals(handled)) {
-                prefs.edit().putString("handled_collect_command", id).apply();
+            if (!id.isEmpty() && id.equals(handled)) {
+                try { postItems(new JSONArray(),null,id); } catch(Exception error) { Log.e(TAG,"ack retry",error); }
+            } else if (!id.isEmpty() && (roundCommand || keywordCommand)) {
+                if (roundCommand ? immediateRound : !immediateWord.isEmpty()) return;
+                SharedPreferences.Editor edit = prefs.edit().putString("handled_collect_command", id);
+                if (roundCommand) edit.putBoolean("immediate_round", true);
+                else edit.putString("immediate_word", word);
+                if (!edit.commit()) return;
                 if (roundCommand) immediateRound = true;
                 else immediateWord = word;
                 try { postItems(new JSONArray(), roundCommand ? "立即采集整轮确认" : "立即采集确认", id); }
@@ -462,64 +502,69 @@ public class AgentService extends Service {
         return selected;
     }
 
-    private void runCollection(String keyword, int lookbackHours) {
-        try {
-            JSONArray pending = loadPending();
-            if (pending.length() == 0) {
-                status("正在采集：" + keyword, true);
-                reportProgress("正在采集：" + keyword);
-                collectXhs(keyword, pending, lookbackHours);
-                if (AgentConfig.ENABLE_DOUYIN) collectDouyin(keyword, pending, lookbackHours);
-                prefs.edit().putString("last_collect", time() + " · " + keyword).apply();
-            }
+    private void checkpointRound() {
+        JSONArray words = new JSONArray();
+        for (KeywordPlan p : roundQueue) words.put(p.text);
+        prefs.edit().putString("round_queue", words.toString()).commit();
+    }
 
-            if (pending.length() > 0) {
-                savePending(pending);
-                try {
-                    JSONObject response = postItems(pending, "安卓前台服务 · " + time());
-                    int inserted = response.optInt("inserted", 0);
-                    int rejected = response.optInt("rejected", 0);
-                    int duplicates = response.optInt("duplicates", 0);
-                    rememberAcceptedKeys(response, pending);
-                    prefs.edit().remove("pending").apply();
-                    String result = "已上传 " + inserted + " 条" + (duplicates > 0 ? " · 已存在 " + duplicates + " 条" : "") + (rejected > 0 ? " · 日期不符跳过 " + rejected + " 条" : "") + " · " + time();
-                    status(result, true);
-                    reportProgress("采集完成：" + keyword + " · 新增" + inserted + (duplicates > 0 ? " · 重复" + duplicates : "") + (rejected > 0 ? " · 跳过旧帖" + rejected : ""));
-                } catch (Exception error) {
-                    String message = error.getMessage() == null ? "" : error.getMessage();
-                    if (message.startsWith("HTTP 400") || message.startsWith("HTTP 413")) {
-                        for (int i = 0; i < pending.length(); i++) {
-                            String key = pending.optJSONObject(i) == null ? "" : pending.optJSONObject(i).optString("clientKey", "");
-                            if (!key.isEmpty()) markAttempt(key, 12 * 60L * 60000L);
-                        }
-                        prefs.edit().remove("pending").apply();
-                        status("服务端拒收无效内容，已清除待上传队列并恢复采集", true);
-                        reportProgress("已清理无效上传队列，恢复自动采集");
-                        Log.i(TAG, "dropped rejected pending queue: " + shortError(error));
-                    } else {
-                        status("上传失败，已保存待重试：" + shortError(error), true);
-                        Log.e(TAG, "upload", error);
+    private void restoreRound() {
+        try {
+            JSONArray words = new JSONArray(prefs.getString("round_queue","[]"));
+            for (int i=0; i<words.length(); i++) {
+                KeywordPlan plan = findPlan(words.getString(i));
+                if (plan != null && plan.enabled) roundQueue.add(plan);
+            }
+            roundActive = !roundQueue.isEmpty();
+        } catch(Exception e) { Log.e(TAG,"round checkpoint",e); }
+    }
+
+    private void uploadLoop() {
+        while (active) {
+            try {
+                JSONArray batch = uploads.batch(System.currentTimeMillis());
+                if (batch.length() > 0) {
+                    try {
+                        JSONObject response = postItems(batch, "上传待确认内容");
+                        uploads.acknowledge(batch,response.optJSONArray("results"));
+                        rememberAcceptedKeys(response,batch);
+                        prefs.edit().putString("upload_status", "新增 " + response.optInt("inserted")
+                            + " · 重复 " + response.optInt("duplicates") + " · 复核 " + response.optInt("reviewing")
+                            + " · 拒收 " + response.optInt("rejected")).apply();
+                    } catch(Exception error) {
+                        uploads.failed(batch,shortError(error),System.currentTimeMillis());
+                        prefs.edit().putString("upload_status","请检查上传回执或连接").apply();
                     }
                 }
-            } else {
-                status("本轮暂无当天新增 · " + time(), true);
-                reportProgress("采集完成：" + keyword + " · 暂无新增");
-            }
-            StoneAccessibilityService service = StoneAccessibilityService.get();
-            if (service != null) service.home();
-        } catch (Exception error) {
-            status("采集异常：" + shortError(error), true);
-            Log.e(TAG, "collect", error);
+            } catch(Exception error) { Log.e(TAG,"upload queue",error); }
+            sleep(3000);
         }
     }
 
-    private JSONArray loadPending() {
-        try { return new JSONArray(prefs.getString("pending", "[]")); }
-        catch (Exception ignored) { return new JSONArray(); }
-    }
-
-    private void savePending(JSONArray items) {
-        prefs.edit().putString("pending", items.toString()).apply();
+    private boolean runCollection(String keyword, int lookbackHours) {
+        try {
+            JSONArray collected = new JSONArray();
+            if (StoneAccessibilityService.get()==null) throw new IllegalStateException("无障碍服务未连接");
+            status("正在采集：" + keyword, true);
+            incomplete = false;
+            collectXhs(keyword, collected, lookbackHours);
+            if (AgentConfig.ENABLE_DOUYIN && !platformPaused && blockedUntil==0) collectDouyin(keyword, collected, lookbackHours);
+            if (platformPaused || blockedUntil!=0) return false;
+            if (incomplete) {
+                tripCircuit("页面状态异常，任务保留",StoneAccessibilityService.get());
+                return false;
+            }
+            prefs.edit().putString("last_collect",time()+" · "+keyword).apply();
+            reportProgress("扫描结束：" + keyword + " · 本次 " + collected.length() + " · 待上传 " + prefs.getInt("queued",0));
+            StoneAccessibilityService service = StoneAccessibilityService.get();
+            if (service != null) service.home();
+            return true;
+        } catch(Paused pause) { return false; }
+        catch(Exception error) {
+            retryKeywordAt = System.currentTimeMillis() + 300000L;
+            status("任务已保留：" + shortError(error),true);
+            return false;
+        }
     }
 
     private java.util.Set<String> loadSeenCards() {
@@ -551,7 +596,7 @@ public class AgentService extends Service {
     }
 
     private String cardKey(String platform, String text) {
-        return platform + "|" + compact(text, 24).replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+        return platform + "|" + compact(text, 140).replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
     }
 
     private void rememberSeenCard(java.util.Set<String> seen, String key) {
@@ -584,6 +629,7 @@ public class AgentService extends Service {
         body.put("deviceId", AgentConfig.DEVICE_ID);
         if (task != null && !task.isEmpty()) body.put("task", task);
         if (ackCommand != null && !ackCommand.isEmpty()) body.put("ackCommand", ackCommand);
+        body.put("protocol", 2);
         body.put("items", items);
         byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
         HttpURLConnection connection = (HttpURLConnection) new URL(AgentConfig.INGEST_URL).openConnection();
@@ -600,7 +646,16 @@ public class AgentService extends Service {
         String responseText = read(stream);
         connection.disconnect();
         if (code < 200 || code >= 300) throw new IllegalStateException("HTTP " + code + " " + responseText);
-        return new JSONObject(responseText);
+        JSONObject response = new JSONObject(responseText);
+        if (response.has("pause") && (items.length()==0 || !response.isNull("pause"))) {
+            boolean paused = !response.isNull("pause");
+            if (paused != platformPaused) {
+                platformPaused = paused;
+                prefs.edit().putBoolean("platform_paused",paused).commit();
+                if (paused) status("云端平台访问暂停，等待解除",true);
+            }
+        }
+        return response;
     }
 
     private void reportProgress(String message) {
@@ -638,14 +693,24 @@ public class AgentService extends Service {
         return calendar.getTimeInMillis();
     }
 
+    private List<StoneAccessibilityService.Node> checkedSnapshot(StoneAccessibilityService service) {
+        if (platformPaused || blockedUntil!=0 || !active) throw new Paused();
+        List<StoneAccessibilityService.Node> nodes = service.snapshot();
+        if (blocked(nodes)) {
+            tripCircuit("平台验证或登录失效",service);
+            throw new Paused();
+        }
+        return nodes;
+    }
+
     private void tripCircuit(String reason, StoneAccessibilityService service) {
-        blockedUntil = System.currentTimeMillis() + 2 * 60L * 60000L;
-        blockReason = compact(reason, 24);
-        prefs.edit().putLong("blocked_until", blockedUntil).putString("block_reason", blockReason).apply();
-        status("风控暂停至 " + timeAt(blockedUntil) + "：" + blockReason, true);
-        reportProgress("风控暂停至 " + timeAt(blockedUntil) + " · 请人工验证");
+        blockedUntil = Long.MAX_VALUE;
+        blockReason = reason;
+        prefs.edit().putLong("blocked_until",blockedUntil).putString("block_reason",reason).remove("confirm_resume").commit();
+        status("已暂停 · " + reason + " · 等待人工确认",true);
+        releaseCpu();
         allowScreenSleep();
-        if (service != null) service.home();
+        reportProgress("已暂停 · 请在手机完成验证后确认");
     }
 
     private String read(InputStream stream) throws Exception {
@@ -660,56 +725,55 @@ public class AgentService extends Service {
 
     private void collectXhs(String keyword, JSONArray output, int lookbackHours) {
         StoneAccessibilityService service = StoneAccessibilityService.get();
-        if (service == null) return;
+        if (service == null) throw new IllegalStateException("无障碍服务未连接");
         reportProgress("采集中：" + keyword + " · 小红书");
+        if (platformPaused || blockedUntil!=0 || !active) throw new Paused();
         launch("com.xingin.xhs", "xhsdiscover://search/result?keyword=" + Uri.encode(keyword));
         sleep(8000);
-        List<StoneAccessibilityService.Node> initial = service.snapshot();
-        if (blocked(initial)) {
-            tripCircuit("小红书验证或登录失效", service);
-            return;
-        }
+        List<StoneAccessibilityService.Node> initial = checkedSnapshot(service);
+
         int start = output.length();
         java.util.Set<String> handled = new java.util.HashSet<>();
         java.util.Set<String> seen = loadSeenCards();
         if (!collectXhsPostList(service, keyword, output, start, lookbackHours, handled, seen, 2, 6, false, false)) return;
         int preliminary = output.length() - start;
-        if (preliminary >= 8) {
+        if (preliminary >= 6) {
             Log.i(TAG, "XHS preliminary results collected=" + preliminary + "; reached per-keyword target");
-            reportProgress("采集完成：" + keyword + " · 综合结果" + preliminary + "条");
-            collectXhsVideoResults(service, keyword, output, start, lookbackHours, seen);
+            reportProgress("综合结果：" + keyword + " · " + preliminary + "条");
+            collectXhsVideoResults(service, keyword, output, start, lookbackHours, seen, handled);
             return;
         }
-        Log.i(TAG, "XHS preliminary results collected=" + preliminary + "; switching to latest to fill up to 5");
+        Log.i(TAG, "XHS preliminary results collected=" + preliminary + "; checking remaining results");
         launch("com.xingin.xhs", "xhsdiscover://search/result?keyword=" + Uri.encode(keyword));
         sleep(6500);
         boolean newestSelected = activateXhsLatest(service);
-        Log.i(TAG, "XHS latest confirmed=" + newestSelected + " nodes=" + service.snapshot().size());
+        Log.i(TAG, "XHS latest confirmed=" + newestSelected + " nodes=" + checkedSnapshot(service).size());
         if (!newestSelected) {
             Log.i(TAG, "XHS latest unavailable, reloading search once");
             launch("com.xingin.xhs", "xhsdiscover://search/result?keyword=" + Uri.encode(keyword));
             sleep(7500);
             newestSelected = activateXhsLatest(service);
             Log.i(TAG, "XHS latest retry confirmed=" + newestSelected +
-                    " nodes=" + service.snapshot().size());
+                    " nodes=" + checkedSnapshot(service).size());
         }
         if (!newestSelected) {
-            status("未确认小红书“最新”排序，已跳过本轮", true);
-            reportProgress("小红书未确认“最新”排序，已跳过");
-            collectXhsVideoResults(service, keyword, output, start, lookbackHours, seen);
+            incomplete = true;
+            status("未确认小红书“最新”排序，已暂停本轮", true);
+            reportProgress("小红书未确认排序，任务保留");
             return;
         }
         sleep(5000);
         if (!collectXhsPostList(service, keyword, output, start, lookbackHours, handled, seen, 7, 8, false, false)) return;
-        collectXhsVideoResults(service, keyword, output, start, lookbackHours, seen);
+        collectXhsVideoResults(service, keyword, output, start, lookbackHours, seen, handled);
         Log.i(TAG, "XHS collected " + (output.length() - start));
     }
 
     private void collectXhsVideoResults(StoneAccessibilityService service, String keyword, JSONArray output,
-                                       int start, int lookbackHours, java.util.Set<String> seen) {
+                                       int start, int lookbackHours, java.util.Set<String> seen, java.util.Set<String> handled) {
         int current = output.length() - start;
         if (current >= 8 || output.length() >= AgentConfig.MAX_ITEMS) return;
         reportProgress("视频补采：" + keyword);
+        if(platformPaused) throw new Paused();
         launch("com.xingin.xhs", "xhsdiscover://search/result?keyword=" + Uri.encode(keyword));
         sleep(6500);
         boolean videoTab = clickXhsTopControl(service, "视频");
@@ -718,7 +782,6 @@ public class AgentService extends Service {
         boolean latest = activateXhsLatest(service);
         sleep(2500);
         Log.i(TAG, "XHS video scan; tab=" + videoTab + " latest=" + latest);
-        java.util.Set<String> handled = new java.util.HashSet<>();
         int goal = Math.min(8, current + 3);
         collectXhsPostList(service, keyword, output, start, lookbackHours, handled, seen, videoTab ? 3 : 7, goal, true, true);
         Log.i(TAG, "XHS video pass added=" + (output.length() - start - current));
@@ -730,11 +793,8 @@ public class AgentService extends Service {
         for (int page = 0; page < maxPages && output.length() < Math.min(AgentConfig.MAX_ITEMS, start + limit); page++) {
             int unknownTimeTried = 0;
             for (int cardTry = 0; cardTry < 12 && output.length() - start < limit; cardTry++) {
-                List<StoneAccessibilityService.Node> nodes = service.snapshot();
-                if (blocked(nodes)) {
-                    tripCircuit("小红书验证或登录失效", service);
-                    return false;
-                }
+                List<StoneAccessibilityService.Node> nodes = checkedSnapshot(service);
+
                 StoneAccessibilityService.Node card = nextXhsCard(nodes, handled, lookbackHours, false, requireVideo);
                 if (card == null && unknownTimeTried < 2) {
                     card = nextXhsCard(nodes, handled, lookbackHours, true, requireVideo);
@@ -744,8 +804,8 @@ public class AgentService extends Service {
                     }
                 }
                 if (card == null) break;
-                handled.add(card.text);
                 String seenKey = cardKey("xhs", card.text);
+                handled.add(card.text);
                 if (seen.contains(seenKey)) {
                     Log.i(TAG, "XHS skip already collected: " + compact(card.text, 36));
                     continue;
@@ -761,9 +821,8 @@ public class AgentService extends Service {
                 int visibleTop = Math.max(cardTop, 260);
                 int visibleBottom = Math.min(cardBottom, height() - 140);
                 if (visibleBottom - visibleTop < 120) {
-                    handled.add(card.text);
-                    Log.i(TAG, "XHS card clipped, skip for next scroll: " + compact(card.text, 36));
-                    continue;
+                    handled.remove(card.text);
+                    break;
                 }
                 int tapX = (cardLeft + cardRight) / 2;
                 int tapY = (visibleTop + visibleBottom) / 2;
@@ -771,14 +830,14 @@ public class AgentService extends Service {
                 boolean nativeOpened = false;
                 if (nativeClicked) {
                     sleep(1200);
-                    nativeOpened = isXhsDetail(service.snapshot());
+                    nativeOpened = isXhsDetail(checkedSnapshot(service));
                 }
                 Log.i(TAG, "XHS open card: " + compact(card.text, 36) + " native=" + nativeClicked +
                         " opened=" + nativeOpened + " @" + tapX + "," + tapY);
                 if (!nativeOpened) service.tap(tapX, tapY);
                 sleep(nativeOpened ? 1400 : 3500);
                 int beforeAdd = output.length();
-                List<StoneAccessibilityService.Node> detail = service.snapshot();
+                List<StoneAccessibilityService.Node> detail = checkedSnapshot(service);
                 boolean opened = parseDetail(detail, "xhs", keyword, output, start, lookbackHours, forceVideo || card.videoHint, seenKey);
                 for (int retry = 0; !opened && retry < 2; retry++) {
                     int retryY = retry == 0
@@ -788,7 +847,7 @@ public class AgentService extends Service {
                             tapX + "," + retryY);
                     service.tap(tapX, retryY);
                     sleep(retry == 0 ? 2200 : 2400);
-                    detail = service.snapshot();
+                    detail = checkedSnapshot(service);
                     opened = parseDetail(detail, "xhs", keyword, output, start, lookbackHours, forceVideo || card.videoHint, seenKey);
                 }
                 if (opened) {
@@ -798,7 +857,7 @@ public class AgentService extends Service {
                 } else {
                     Log.i(TAG, "XHS card did not open: " + compact(card.text, 40));
                 }
-                if (!ensureXhsSearchPage(service, keyword)) return false;
+                if (!ensureXhsSearchPage(service, keyword)) { incomplete=true; return false; }
                 if (!"com.xingin.xhs".equals(service.currentPackage())) return true;
             }
             if (output.length() - start >= limit) break;
@@ -811,7 +870,7 @@ public class AgentService extends Service {
 
     private boolean ensureXhsSearchPage(StoneAccessibilityService service, String keyword) {
         for (int attempt = 0; attempt < 3; attempt++) {
-            if (isXhsSearchPage(service.snapshot())) return true;
+            if (isXhsSearchPage(checkedSnapshot(service))) return true;
             service.back();
             sleep(1600);
         }
@@ -846,7 +905,7 @@ public class AgentService extends Service {
                 return true;
             }
         }
-        StoneAccessibilityService.Node all = findXhsAllFilter(service.snapshot());
+        StoneAccessibilityService.Node all = findXhsAllFilter(checkedSnapshot(service));
         if (all != null) {
             service.tap((all.left + all.right) / 2, (all.top + all.bottom) / 2);
             Log.i(TAG, "XHS tapped 全部 filter @" + all.left + "," + all.top + "," + all.right + "," + all.bottom);
@@ -884,24 +943,16 @@ public class AgentService extends Service {
         List<StoneAccessibilityService.Node> initial = new ArrayList<>();
         for (int wait = 0; wait < 30; wait++) {
             sleep(1000);
-            initial = service.snapshot();
-            if (guestLoginWall(initial) && dismissGuestLogin(service)) {
-                Log.i(TAG, "DY guest login prompt dismissed");
-                sleep(1800);
-                initial = service.snapshot();
-            }
+            initial = checkedSnapshot(service);
             if (hasDouyinSearchTabs(initial)) break;
         }
-        if (blocked(initial)) {
-            status("抖音出现验证或登录页，已暂停", true);
-            return;
-        }
+
         int[] candidates = {285, 720, 570, 410};
         boolean selected = false;
         for (int rawX : candidates) {
             service.tap(Math.round(width() * rawX / 1080f), Math.round(height() * 270 / 2340f));
             sleep(2000);
-            List<StoneAccessibilityService.Node> probe = service.snapshot();
+            List<StoneAccessibilityService.Node> probe = checkedSnapshot(service);
             Log.i(TAG, "DY probe x=" + rawX + " nodes=" + probe.size());
             for (StoneAccessibilityService.Node node : probe) {
                 if (node.top > 1000 && !node.text.isEmpty() && isTime(node.text)) { selected = true; break; }
@@ -919,12 +970,11 @@ public class AgentService extends Service {
         int attempted = 0;
         for (int page = 0; page < 3 && output.length() < AgentConfig.MAX_ITEMS &&
                 output.length() < start + AgentConfig.PER_PLATFORM; page++) {
-            List<StoneAccessibilityService.Node> nodes = service.snapshot();
-            if (blocked(nodes)) { status("抖音出现验证或登录页，已暂停", true); break; }
+            List<StoneAccessibilityService.Node> nodes = checkedSnapshot(service);
+
             for (StoneAccessibilityService.Node card : douyinCards(nodes, lookbackHours)) {
                 if (output.length() >= AgentConfig.MAX_ITEMS || output.length() - start >= AgentConfig.PER_PLATFORM) break;
                 if (handled.contains(card.text)) continue;
-                handled.add(card.text);
                 String seenKey = cardKey("dy", card.text);
                 if (seen.contains(seenKey)) {
                     Log.i(TAG, "DY skip already collected: " + compact(card.text, 36));
@@ -935,11 +985,11 @@ public class AgentService extends Service {
                 service.tap((card.left + card.right) / 2, (card.top + card.bottom) / 2);
                 sleep(4000);
                 int beforeAdd = output.length();
-                List<StoneAccessibilityService.Node> detail = service.snapshot();
+                List<StoneAccessibilityService.Node> detail = checkedSnapshot(service);
                 boolean opened = parseDetail(detail, "dy", keyword, output, start, lookbackHours, true, seenKey);
                 for (int retry = 0; !opened && retry < 2; retry++) {
                     sleep(1500);
-                    detail = service.snapshot();
+                    detail = checkedSnapshot(service);
                     opened = parseDetail(detail, "dy", keyword, output, start, lookbackHours, true, seenKey);
                 }
                 if (opened) {
@@ -962,18 +1012,9 @@ public class AgentService extends Service {
     private boolean blocked(List<StoneAccessibilityService.Node> nodes) {
         for (StoneAccessibilityService.Node node : nodes) {
             String value = node.text + " " + node.desc;
-            if (value.contains("请完成下列验证") || value.contains("拖动完成上方拼图") || value.contains("验证码") ||
+            if (value.contains("访问过于频繁") || value.contains("操作过于频繁") || value.contains("请完成下列验证") || value.contains("拖动完成上方拼图") || value.contains("验证码") ||
                     value.contains("登录后，体验完整功能") || value.contains("请输入手机号") || value.contains("验证并登录") ||
                     value.contains("扫码登录") || value.contains("密码登录")) return true;
-        }
-        return false;
-    }
-
-    private boolean guestLoginWall(List<StoneAccessibilityService.Node> nodes) {
-        for (StoneAccessibilityService.Node node : nodes) {
-            String value = node.text + " " + node.desc;
-            if (value.contains("登录后，体验完整功能") || value.contains("验证并登录") ||
-                    value.contains("密码登录")) return true;
         }
         return false;
     }
@@ -989,20 +1030,9 @@ public class AgentService extends Service {
         return general && video;
     }
 
-    private boolean dismissGuestLogin(StoneAccessibilityService service) {
-        for (StoneAccessibilityService.Node node : service.snapshot()) {
-            String value = node.text + " " + node.desc;
-            if ((value.equals("关闭") || value.startsWith("关闭，") || value.startsWith("关闭按钮")) &&
-                    node.left > width() * 0.55f && node.top > height() * 0.25f && node.top < height() * 0.75f) {
-                return service.tap((node.left + node.right) / 2, (node.top + node.bottom) / 2);
-            }
-        }
-        return false;
-    }
-
     private String extractWhen(String value) {
         if (value == null) return "";
-        Matcher matcher = Pattern.compile("刚刚|[0-9]+分钟前|[0-9]+小时前|[0-9]+天前|今天|昨天|[0-9]{1,2}月[0-9]{1,2}日|[0-9]{1,2}[-.][0-9]{1,2}").matcher(value);
+        Matcher matcher = Pattern.compile("20[0-9]{2}[-./年][0-9]{1,2}[-./月][0-9]{1,2}日?|刚刚|[0-9]+秒前|[0-9]+分钟前|[0-9]+小时前|[0-9]+天前|今天|昨天|[0-9]{1,2}月[0-9]{1,2}日|[0-9]{1,2}[-.][0-9]{1,2}").matcher(value);
         return matcher.find() ? matcher.group() : "";
     }
 
@@ -1023,8 +1053,8 @@ public class AgentService extends Service {
             String desc = node.desc;
             String text = node.text;
             String fromDesc = extractWhen(desc);
-            if (!fromDesc.isEmpty() && (desc.contains("发布") || fromDesc.startsWith("今天") || fromDesc.startsWith("昨天") ||
-                    fromDesc.startsWith("刚刚") || fromDesc.contains("前"))) when = fromDesc;
+            if (!fromDesc.isEmpty() && !desc.contains("评论") && (desc.contains("发布") ||
+                    (when.isEmpty() && desc.trim().startsWith(fromDesc)))) when = fromDesc;
             if ("xhs".equals(platform) && text.equals("关注") && desc.isEmpty()) continue;
             if ("dy".equals(platform) && text.startsWith("@") && text.length() > 2 && author.isEmpty()) author = text.substring(1).trim();
             if ("xhs".equals(platform) && author.isEmpty() && !text.isEmpty() && node.top < 500 &&
@@ -1049,7 +1079,8 @@ public class AgentService extends Service {
         if (!when.isEmpty() && title.isEmpty() && !body.isEmpty()) title = compact(body, 60);
         boolean timeAllowed = when.isEmpty() ? "xhs".equals(platform) : isWithinWindow(when, lookbackHours);
         if (!author.isEmpty() && !title.isEmpty() && !title.equals(author) &&
-                !isCommercialAuthor(author) && !isPromotionalContent(title, body, author) &&
+                (!isCommercialAuthor(author) && !isPromotionalContent(title, body, author) ||
+                 (title+" "+body).matches("(?s).*(投诉|维修|返修|不兑现|未兑现|退货|退差价|漏水|故障|维权|拒绝|退款|售后|失灵|自燃).*")) &&
                 matchesMonitoredBrand(keyword, author + " " + title + " " + body) &&
                 timeAllowed) {
             String kind = "dy".equals(platform) || videoHint ? "短视频" : "图文笔记";
@@ -1082,17 +1113,16 @@ public class AgentService extends Service {
     }
 
     private boolean isPromotionalContent(String title, String body, String author) {
-        String value = java.text.Normalizer.normalize(title + " " + body + " " + author, java.text.Normalizer.Form.NFKC);
+        String value = java.text.Normalizer.normalize(title + " " + (title.equals(body)?"":body) + " " + author, java.text.Normalizer.Form.NFKC);
         if (Pattern.compile("员工内购|内购指标|限时捡漏|捡漏场|开团|参团|团购价|#?家电团购|代购|返现|领券|到手[💰¥￥]|末班车|最后一波|好价|内购价|折扣还可以叠加|有要的姐妹|还有要的吗|还有需要的嘛|双十二价格|水箱版[：:]?\\s*[0-9]{3,}|上下水[：:]?\\s*[0-9]{3,}|(?:^|\\s)出石头|只用了[0-9]{1,4}多小时|在保.{0,12}功能全正常|大额优惠券|主会场新出|大鹅卷|优惠券|活动价多拍|多拍了几台|有没有想要的|有没有一起拼|一起拼|找人拼单|拼单").matcher(value).find()) return true;
-        Matcher matcher = Pattern.compile("到手|补贴|折扣|优惠|国补|便宜|比价|自提|转让|转卖|求带走|出售|闲置|出掉").matcher(value);
-        int hits = 0;
-        while (matcher.find() && hits < 2) hits++;
-        return hits >= 2;
+        return false; // Ambiguous price wording is classified centrally.
     }
 
     private boolean matchesMonitoredBrand(String keyword, String value) {
         if (keyword == null || !keyword.contains("石头")) return true;
+        if (!value.contains("石头") && value.matches("(?s).*(手机|华为|荣耀|相机|显卡).*") && !value.matches("(?s).*(扫地机|扫拖|洗地机).*")) return false;
         if (Pattern.compile("石羊|石雕|石材|玉石|翡翠|原石|奇石|石头摆件|石头装饰|石狮子").matcher(value).find()) return false;
+        if (value.contains("石头") && value.matches("(?s).*(售后|客服|投诉|基站|回充|退差价|退款|返修).*")) return true;
         if (Pattern.compile("扫地机|扫地机器人|扫拖|洗地机|P20|P30|G10|G20|G30|P10|A20|A30", Pattern.CASE_INSENSITIVE).matcher(value).find()) {
             return Pattern.compile("石头|P20|P30|G10|G20|G30|P10|A20|A30", Pattern.CASE_INSENSITIVE).matcher(value).find();
         }
@@ -1100,31 +1130,8 @@ public class AgentService extends Service {
     }
 
     private String publishedAtIso(String when) {
-        Calendar calendar = Calendar.getInstance();
-        long now = calendar.getTimeInMillis();
-        try {
-            Matcher minutes = Pattern.compile("^([0-9]+)分钟前$").matcher(when);
-            Matcher hours = Pattern.compile("^([0-9]+)小时前$").matcher(when);
-            Matcher days = Pattern.compile("^([0-9]+)天前$").matcher(when);
-            Matcher date = Pattern.compile("^([0-9]{1,2})(?:月|[-.])([0-9]{1,2})日?").matcher(when);
-            if (minutes.find()) calendar.setTimeInMillis(now - Long.parseLong(minutes.group(1)) * 60000L);
-            else if (hours.find()) calendar.setTimeInMillis(now - Long.parseLong(hours.group(1)) * 3600000L);
-            else if (days.find()) calendar.setTimeInMillis(now - Long.parseLong(days.group(1)) * 86400000L);
-            else if ("昨天".equals(when)) calendar.setTimeInMillis(now - 86400000L);
-            else if (date.find()) {
-                int month = Integer.parseInt(date.group(1)) - 1, day = Integer.parseInt(date.group(2));
-                calendar.set(Calendar.MONTH, month);
-                calendar.set(Calendar.DAY_OF_MONTH, day);
-                calendar.set(Calendar.HOUR_OF_DAY, 12);
-                calendar.set(Calendar.MINUTE, 0);
-                calendar.set(Calendar.SECOND, 0);
-                calendar.set(Calendar.MILLISECOND, 0);
-                if (calendar.getTimeInMillis() > now) calendar.add(Calendar.YEAR, -1);
-            }
-            return new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(new Date(calendar.getTimeInMillis()));
-        } catch (Exception ignored) {
-            return new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(new Date(now));
-        }
+        PostTime stamp=PostTime.parse(when,System.currentTimeMillis());
+        return stamp==null ? "" : stamp.iso();
     }
 
     private void addDetailedPost(JSONArray output, String platform, String kind, String keyword, String author, String title,
@@ -1132,7 +1139,11 @@ public class AgentService extends Service {
                                  String when, String publishedAt, String url, int platformStart, int lookbackHours, String clientKey) {
         if ((!when.isEmpty() && !isWithinWindow(when, lookbackHours)) || author.isEmpty() || title.isEmpty()) return;
         if (output.length() >= AgentConfig.MAX_ITEMS || output.length() - platformStart >= AgentConfig.PER_PLATFORM) return;
-        String dedupe = platform + "|" + title + "|" + author;
+        // A direct note ID disambiguates two posts with the same title and author.
+        Matcher noteId = Pattern.compile("/(?:explore|discovery/item)/([a-fA-F0-9]{16,32})(?:[/?#]|$)").matcher(url);
+        String dedupe = "xhs".equals(platform) && noteId.find()
+                ? platform + "|" + noteId.group(1).toLowerCase(Locale.ROOT)
+                : platform + "|" + title + "|" + author;
         Post post = new Post();
         post.platform = platform;
         post.kind = kind;
@@ -1149,13 +1160,20 @@ public class AgentService extends Service {
         post.clientKey = clientKey;
         try { post.sourceId = platform + "-ui-" + hash(dedupe).substring(0, 24); }
         catch (Exception error) { return; }
-        try { output.put(post.json()); } catch (Exception ignored) {}
+        try {
+            JSONObject row = post.json();
+            long now = System.currentTimeMillis();
+            PostTime stamp = PostTime.parse(when,now);
+            if (stamp==null || stamp.min<PostTime.earliest(now,lookbackHours)) row.put("timeUncertain",true);
+            uploads.enqueue(row);
+            output.put(row);
+        } catch (Exception error) { throw new IllegalStateException("采集结果未能保存", error); }
     }
 
     private String extractShareUrl(String platform) {
         StoneAccessibilityService service = StoneAccessibilityService.get();
         if (service == null) return "";
-        List<StoneAccessibilityService.Node> before = service.snapshot();
+        List<StoneAccessibilityService.Node> before = checkedSnapshot(service);
         boolean tapped = false;
         for (StoneAccessibilityService.Node node : before) {
             if (node.desc.contains("分享") || node.text.contains("分享")) {
@@ -1172,7 +1190,7 @@ public class AgentService extends Service {
         sleep(1800);
         boolean copied = service.clickText("复制链接");
         if (!copied) {
-            List<StoneAccessibilityService.Node> sheet = service.snapshot();
+            List<StoneAccessibilityService.Node> sheet = checkedSnapshot(service);
             for (StoneAccessibilityService.Node node : sheet) {
                 if (node.desc.contains("复制链接") || node.text.contains("复制链接")) {
                     service.tap((node.left + node.right) / 2, (node.top + node.bottom) / 2);
@@ -1193,7 +1211,7 @@ public class AgentService extends Service {
             String value = matcher.group();
             if (("xhs".equals(platform) && (value.contains("xhslink.com") || value.contains("xiaohongshu.com"))) ||
                     ("dy".equals(platform) && (value.contains("douyin.com") || value.contains("iesdouyin.com")))) {
-                Log.i(TAG, "DIRECT_URL " + value);
+
                 return value;
             }
         }
@@ -1202,7 +1220,7 @@ public class AgentService extends Service {
     }
 
     private boolean clickXhsTopControl(StoneAccessibilityService service, String label) {
-        for (StoneAccessibilityService.Node node : service.snapshot()) {
+        for (StoneAccessibilityService.Node node : checkedSnapshot(service)) {
             String value = !node.text.isEmpty() ? node.text : node.desc;
             if (!label.equals(value) || node.right <= node.left || node.bottom <= node.top ||
                     node.left < 0 || node.right > width() || node.top < 180 || node.top > 850) continue;
@@ -1310,7 +1328,7 @@ public class AgentService extends Service {
     }
 
     private void logTopControls(StoneAccessibilityService service) {
-        for (StoneAccessibilityService.Node node : service.snapshot()) {
+        for (StoneAccessibilityService.Node node : checkedSnapshot(service)) {
             if (node.top < 200 || node.top > 900 || node.text.length() > 24 || node.desc.length() > 24) continue;
             String value = !node.text.isEmpty() ? node.text : node.desc;
             if (value.isEmpty() || value.matches("^[0-9.万+]+$") || node.cls.endsWith("EditText")) continue;
@@ -1330,7 +1348,7 @@ public class AgentService extends Service {
     private void selectDouyinNewest(StoneAccessibilityService service) {
         boolean opened = false;
         for (int attempt = 0; attempt < 6 && !opened; attempt++) {
-            for (StoneAccessibilityService.Node node : service.snapshot()) {
+            for (StoneAccessibilityService.Node node : checkedSnapshot(service)) {
                 String value = node.text + " " + node.desc;
                 if (node.right > node.left && node.bottom > node.top && node.left >= 0 && node.right <= width() &&
                         node.top < 500 && value.contains("筛选")) {
@@ -1358,7 +1376,7 @@ public class AgentService extends Service {
     }
 
     private boolean clickVisibleContaining(StoneAccessibilityService service, String needle) {
-        for (StoneAccessibilityService.Node node : service.snapshot()) {
+        for (StoneAccessibilityService.Node node : checkedSnapshot(service)) {
             String value = node.text + " " + node.desc;
             if (node.right > node.left && node.bottom > node.top && node.left >= 0 && node.right <= width() &&
                     node.top >= 250 && value.contains(needle)) {
@@ -1369,7 +1387,7 @@ public class AgentService extends Service {
     }
 
     private void logFilterOptions(StoneAccessibilityService service) {
-        for (StoneAccessibilityService.Node node : service.snapshot()) {
+        for (StoneAccessibilityService.Node node : checkedSnapshot(service)) {
             if (node.right <= node.left || node.bottom <= node.top || node.left < 0 || node.right > width() || node.top < 250) continue;
             String value = !node.text.isEmpty() ? node.text : node.desc;
             if (value.isEmpty() || value.length() > 28 || value.matches("^[0-9.万+]+$")) continue;
@@ -1548,50 +1566,10 @@ public class AgentService extends Service {
         return DY_DATE.matcher(value).matches();
     }
 
-    private boolean isToday(String value) {
-        if (value == null || value.isEmpty()) return false;
-        Calendar now = Calendar.getInstance();
-        String monthDay = String.format(Locale.US, "%02d-%02d", now.get(Calendar.MONTH) + 1, now.get(Calendar.DAY_OF_MONTH));
-        String monthDot = monthDay.replace('-', '.');
-        if (value.startsWith("刚刚") || value.startsWith("今天") ||
-                value.equals(monthDay) || value.startsWith(monthDay + " ") ||
-                value.equals(monthDot) || value.startsWith(monthDot + " ")) return true;
-        Matcher minutes = MINUTES_AGO.matcher(value);
-        if (minutes.matches()) return true;
-        Matcher hours = HOURS_AGO.matcher(value);
-        if (hours.matches()) {
-            int nowMinutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
-            return Integer.parseInt(hours.group(1)) * 60 <= nowMinutes;
-        }
-        return false;
-    }
-
     private boolean isWithinWindow(String value, int hours) {
-        if (hours <= 0) return isToday(value);
-        if (value == null || value.isEmpty()) return false;
-        if (value.startsWith("刚刚") || value.startsWith("今天")) return true;
-        Matcher minutes = MINUTES_AGO.matcher(value);
-        if (minutes.matches()) return true;
-        Matcher ago = HOURS_AGO.matcher(value);
-        if (ago.matches()) return Long.parseLong(ago.group(1)) <= hours;
-        if (value.matches("^[0-9]+天前$")) {
-            int days = Integer.parseInt(value.replace("天前", ""));
-            return days * 24L <= hours;
-        }
-        if (value.startsWith("昨天")) return hours >= 48;
-        Matcher date = Pattern.compile("^([0-9]{1,2})(?:[.-]|月)([0-9]{1,2})(?:日)?(?:\\s.*)?$").matcher(value);
-        if (date.matches()) {
-            Calendar now = Calendar.getInstance();
-            Calendar posted = Calendar.getInstance();
-            int month = Integer.parseInt(date.group(1)) - 1;
-            int day = Integer.parseInt(date.group(2));
-            posted.set(Calendar.MONTH, month);
-            posted.set(Calendar.DAY_OF_MONTH, day);
-            if (posted.after(now)) posted.add(Calendar.YEAR, -1);
-            long days = Math.max(0L, (now.getTimeInMillis() - posted.getTimeInMillis()) / 86400000L);
-            return days * 24L <= hours;
-        }
-        return false;
+        long now=System.currentTimeMillis();
+        PostTime stamp=PostTime.parse(value,now);
+        return stamp!=null && stamp.max>=PostTime.earliest(now,hours);
     }
 
     private long count(String raw) {

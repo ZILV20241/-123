@@ -287,6 +287,14 @@ test("session, paged posts, read-only guard, ticket progression and logout", asy
   assert.match(messages[0].content.text, /样本 23 条/);
   assert.equal(messages[0].msg_type, "text");
   assert.equal(v5.orders[0].history[0].operator, "fixture");
+  const reviewKey = "review:" + "a".repeat(64);
+  db.prepare("INSERT INTO records VALUES(?,?)").run(
+    reviewKey,
+    JSON.stringify({ key: reviewKey, reason: "疑似推广" }),
+  );
+  assert.equal((await live.loadIntake()).rows[0].key, reviewKey);
+  await live.send("reviewItem", { key: reviewKey, approve: false });
+  assert.equal((await live.loadIntake()).rows.length, 0);
   await live.api("logout");
   assert.equal((await check.api("info")).auth, false);
   await assert.rejects(live.api("state"), { status: 401 });
@@ -300,6 +308,11 @@ test("session, paged posts, read-only guard, ticket progression and logout", asy
   ]);
   await live.api("login", { user: "reader", password });
   assert.equal((await live.api("info")).role, "viewer");
+  await assert.rejects(live.loadIntake(), { status: 403 });
+  await assert.rejects(
+    live.send("reviewItem", { key: reviewKey, approve: true }),
+    { status: 403 },
+  );
   assert.deepEqual((await live.api("state")).data.audit, []);
   await assert.rejects(live.send("collectNow", "__ROUND__"), { status: 403 });
   await assert.rejects(live.send("fansThreshold", { from: 75000, to: 20000 }), {

@@ -165,7 +165,7 @@ collect_xhs() {
       log "XHS_DUMP_FAILED page=$page"
       return
     fi
-    reason=$(blocked_reason) && { log "XHS_PAUSED $reason"; return; }
+    reason=$(blocked_reason) && { : > "$WORK/manual-pause"; log "XHS_PAUSED $reason"; return; }
     tr '<' '\n' < "$XML" | awk -f /data/local/tmp/normalize-ui.awk | awk -f /data/local/tmp/parse-xhs.awk | iconv -f UTF-8 -t UTF-8 -c > "$PARSED"
     before=$item_count
     remaining=$((PER_PLATFORM-(item_count-platform_start)))
@@ -202,7 +202,7 @@ collect_douyin() {
       log "DY_DUMP_FAILED page=$page"
       return
     fi
-    reason=$(blocked_reason) && { log "DY_PAUSED $reason"; return; }
+    reason=$(blocked_reason) && { : > "$WORK/manual-pause"; log "DY_PAUSED $reason"; return; }
     tr '<' '\n' < "$XML" | awk -f /data/local/tmp/normalize-ui.awk | awk -f /data/local/tmp/parse-dy.awk | iconv -f UTF-8 -t UTF-8 -c > "$PARSED"
     before=$item_count
     remaining=$((PER_PLATFORM-(item_count-platform_start)))
@@ -220,6 +220,14 @@ collect_douyin() {
 }
 
 run_cycle() {
+  if [ -f "$WORK/manual-pause" ] || [ -f "$WORK/platform-pause" ]; then
+    log "CYCLE_PAUSED awaiting authorization"
+    return
+  fi
+  if [ -s "$OUTPUT" ] && [ "$(sha256sum "$OUTPUT" | awk '{print $1}')" != "$(cat /data/local/tmp/stone-radar-agent.sha 2>/dev/null)" ]; then
+    log "CYCLE_PAUSED pending upload"
+    return
+  fi
   if dumpsys window policy 2>/dev/null | grep -q 'showing=true'; then
     input keyevent KEYCODE_WAKEUP
     wm dismiss-keyguard >/dev/null 2>&1
@@ -260,7 +268,7 @@ run_cycle() {
   item_count=0
 
   collect_xhs "$encoded"
-  collect_douyin "$encoded"
+  if [ ! -f "$WORK/manual-pause" ]; then collect_douyin "$encoded"; fi
 
   if [ "$item_count" -gt 0 ]; then
     printf '\n]\n' >> "$TEMP_OUTPUT"
@@ -273,6 +281,7 @@ run_cycle() {
   fi
 
   rm -f "$PARSED"
+  [ -f "$WORK/manual-pause" ] && return
   printf '%s\n' "$((cycle+1))" > "$CYCLE_FILE"
   am force-stop com.xingin.xhs
 }
