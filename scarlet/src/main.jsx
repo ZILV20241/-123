@@ -682,6 +682,11 @@ function Overview() {
     layout,
   } = useRadar();
   const list = d.posts.filter((p) => inRange(p, r, now));
+  const interval = Math.max(1, Math.round(Number(d.interval) || 0));
+  const cadence =
+    interval >= 60 && interval % 60 === 0
+      ? `每 ${interval / 60} 小时采集`
+      : `每 ${interval} 分钟采集`;
   const start = [
       Math.floor((now + 8 * hour) / day) * day - 8 * hour,
       now - day,
@@ -722,7 +727,7 @@ function Overview() {
         </span>
         <small>
           <RefreshCw />
-          15 秒刷新
+          {cadence}
         </small>
         <span className="space" />
         <button className="insight" onClick={() => go(7)}>
