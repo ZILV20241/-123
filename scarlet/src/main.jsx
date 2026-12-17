@@ -147,7 +147,7 @@ const rank = (d, key) =>
   );
 function csv(name, headers, rows) {
   downloadTextFile(
-    "舆镜-" + name + ".csv",
+    "数研-" + name + ".csv",
     toCsv(headers, rows),
     "text/csv;charset=utf-8",
   );
@@ -180,7 +180,7 @@ function Brand() {
     <div className="brand">
       <img alt="" src={import.meta.env.BASE_URL + "eye.svg"} />
       <div>
-        舆镜<small>STONE RADAR</small>
+        数研<small>STONE RADAR</small>
       </div>
     </div>
   );
@@ -1397,7 +1397,7 @@ function Report({ list, title }) {
   };
 
   const text = [
-    "舆镜  /  石头科技舆情简报",
+    "数研  /  石头科技舆情简报",
     title +
       " · " +
       fmt(now, true) +
@@ -1441,7 +1441,7 @@ function Report({ list, title }) {
         <button
           className="primary"
           onClick={() =>
-            downloadTextFile("舆镜-" + title + ".txt", "\uFEFF" + text)
+            downloadTextFile("数研-" + title + ".txt", "\uFEFF" + text)
           }
         >
           <Download />

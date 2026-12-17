@@ -175,7 +175,7 @@ async function pdf(text) {
     x.fillStyle = "#c41b35";
     x.fillRect(0, 0, 1240, 18);
     x.font = "bold 26px sans-serif";
-    x.fillText("STONE RADAR      /      舆镜", 96, 105);
+    x.fillText("STONE RADAR      /      数研", 96, 105);
   }
   async function save() {
     const img = await doc.embedPng(c.toDataURL());
@@ -217,7 +217,7 @@ export async function generate(type, text, list) {
   a.href = URL.createObjectURL(
     new Blob([bytes], { type: "application/octet-stream" }),
   );
-  a.download = "舆镜监测报告-" + Date.now() + "." + type;
+  a.download = "数研监测报告-" + Date.now() + "." + type;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }

@@ -4,7 +4,7 @@ import { pct, fmt } from "./domain.js";
 export async function slides(title, rows, body, logo) {
   const deck = new pptxgen();
   deck.layout = "LAYOUT_WIDE";
-  deck.author = "舆镜";
+  deck.author = "数研";
   deck.title = title;
   function page(heading) {
     const s = deck.addSlide();

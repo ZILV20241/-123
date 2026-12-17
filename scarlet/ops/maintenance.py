@@ -38,7 +38,7 @@ def summary(db, now, period):
     total, bad = (sum(r[i] for r in counts) for i in (1, 2))
     rate = f"{bad/total:.1%}" if total else "暂无数据"
     return "\n".join([
-        f"舆镜 · {LABELS[period]}",
+        f"数研 · {LABELS[period]}",
         f"{start:%Y-%m-%d %H:%M} — {end:%Y-%m-%d %H:%M} 北京时间",
         f"入库 {total} 条，负面 {bad} 条，负面占比 {rate}。",
         *[f"{name} {n} 条，负面 {m} 条。" for name, n, m in counts],

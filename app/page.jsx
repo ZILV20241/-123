@@ -85,7 +85,7 @@ function Dashboard({start}){
  const props={go,open,back,level,active,alerts,ticket,posts,data,save,flash,end,events,allEvents,begin,now}
  const periodControl=<label className="calendar"><CalendarDays size={16}/><select aria-label="统计周期" value={range} onChange={e=>period(+e.target.value)}>{periods.map((t,i)=><option key={i} value={i}>{t}</option>)}</select></label>
  return <><header><div className="bar">
- <button className="brand" onClick={()=>go(0)}><img src="/favicon.svg" width="36"/>舆镜</button>
+ <button className="brand" onClick={()=>go(0)}><img src="/favicon.svg" width="36"/>数研</button>
  <nav>{nav.map((v,i)=>{let Icon=icons[i];return <button key={i} className={page===i?'on':''} onClick={()=>go(i)}><Icon size={18}/>{v}</button>})}</nav>
  <div className="tools"><button title="搜索内容 Ctrl + K" onClick={()=>{go(2);setTimeout(()=>document.querySelector('.search input')?.focus(),50)}}><Search/></button><button title="全屏切换" onClick={()=>{if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen?.().catch(()=>flash('浏览器未允许全屏'))}}><Maximize/></button><button className="bell" title="未闭环预警" onClick={()=>go(3,0,{open:true})}><Bell/>{active.length>0&&<i/>}</button><div className="line"/><button className="profile" onClick={()=>open('account')}><span>管</span>管理员<ChevronDown size={15}/></button></div>
  </div></header>
@@ -98,7 +98,7 @@ function Dashboard({start}){
  {page===2&&<Library {...props} source={source} f={filter} query={query}/>}
  {page===3&&<><Tabs arr={['预警列表','工单处置','规则配置']} tab={tab} set={i=>{switchTab(i);query({})}}/>{tab===0?<Alerts key={String(filter.open)} {...props} initial={filter.open}/>:tab===1?<Tickets {...props}/>:<Rules key={JSON.stringify(data.rules)} {...props}/>}</>}
  {page===4&&<Devices {...props} goLive={()=>{refresh();go(2)}}/>}
- <footer>舆镜 · 石头科技舆情监测　 /　北京时间 UTC+8　 每 15 秒自动更新</footer>
+ <footer>数研 · 石头科技舆情监测　 /　北京时间 UTC+8　 每 15 秒自动更新</footer>
  </main>
  {modal.length>0&&<div className="overlay" onMouseDown={e=>e.target===e.currentTarget&&back()}><aside key={modal.length} role="dialog" aria-modal="true"><div className="asidehead"><h2>{{event:'事件详情',post:'内容详情',ticket:'工单处置',account:'工作空间'}[current.type]}</h2><button onClick={back}><X/></button></div>
  {current.type==='event'&&event&&<Detail {...props} event={event}/>}
