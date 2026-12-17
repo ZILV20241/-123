@@ -1,5 +1,6 @@
 package com.stoneradar.agent;
 
+import android.app.AlarmManager;
 import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -40,6 +41,8 @@ public class AgentService extends Service {
     private static final String TAG = "StoneRadar";
     private static final String CHANNEL = "stone_radar_agent";
     private static final int NOTIFICATION_ID = 20261216;
+    private static final int ROUND_ALARM_ID = 20261217;
+    private static final String ACTION_ROUND_DUE = "com.stoneradar.agent.ROUND_DUE";
     private static final Pattern NUMERIC = Pattern.compile("^[0-9]+(\\.[0-9]+)?万?$");
     private static final Pattern MINUTES_AGO = Pattern.compile("^([0-9]+)分钟前$");
     private static final Pattern HOURS_AGO = Pattern.compile("^([0-9]+)小时前$");
@@ -111,6 +114,7 @@ public class AgentService extends Service {
             long intervalSeconds = prefs.getLong("collect_interval_seconds", AgentConfig.DEFAULT_COLLECT_INTERVAL_SECONDS);
             if (lastStarted > 0L) roundDue = lastStarted + Math.max(300L, intervalSeconds) * 1000L;
         }
+        scheduleRoundAlarm(roundDue);
         notifications = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         createChannel();
         startForeground(NOTIFICATION_ID, notification("正在启动采集服务"));
@@ -120,6 +124,12 @@ public class AgentService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_ROUND_DUE.equals(intent.getAction())) {
+            long now = System.currentTimeMillis();
+            roundDue = roundDue > 0L ? Math.min(roundDue, now) : now;
+            wakeScreen();
+            status("定时唤醒 · 准备开始采集", true);
+        }
         startForeground(NOTIFICATION_ID, notification(prefs.getString("status", "自动采集运行中")));
         return START_STICKY;
     }
@@ -137,7 +147,6 @@ public class AgentService extends Service {
         PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
         cpuLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "StoneRadar:cpu");
         cpuLock.setReferenceCounted(false);
-        cpuLock.acquire();
         screenLock = power.newWakeLock(
                 PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
                 "StoneRadar:screen");
@@ -157,6 +166,29 @@ public class AgentService extends Service {
 
     private void wakeScreen() {
         if (screenLock != null && !screenLock.isHeld()) screenLock.acquire();
+    }
+
+    private void holdCpu() {
+        if (cpuLock != null && !cpuLock.isHeld()) cpuLock.acquire();
+    }
+
+    private void releaseCpu() {
+        if (cpuLock != null && cpuLock.isHeld()) cpuLock.release();
+    }
+
+    private void scheduleRoundAlarm(long dueAt) {
+        if (dueAt <= 0L) return;
+        AlarmManager alarms = (AlarmManager) getSystemService(ALARM_SERVICE);
+        if (alarms == null) return;
+        Intent intent = new Intent(this, AgentService.class).setAction(ACTION_ROUND_DUE);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
+        PendingIntent pending = PendingIntent.getService(this, ROUND_ALARM_ID, intent, flags);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, dueAt, pending);
+        } else {
+            alarms.setExact(AlarmManager.RTC_WAKEUP, dueAt, pending);
+        }
     }
 
     private void allowScreenSleep() {
@@ -237,14 +269,21 @@ public class AgentService extends Service {
                     immediateWord = "";
                     KeywordPlan plan = findPlan(word);
                     boolean standalone = !roundActive;
-                    if (standalone) wakeScreen();
+                    if (standalone) {
+                        wakeScreen();
+                        holdCpu();
+                    }
                     runCollection(word, plan == null ? 0 : plan.lookbackHours);
-                    if (standalone) allowScreenSleep();
+                    if (standalone) {
+                        releaseCpu();
+                        allowScreenSleep();
+                    }
                 }
                 if (!roundActive && now >= roundDue && now >= blockedUntil && !withinCollectionWindow(now)) {
                     long next = nextCollectionStart(now);
                     roundDue = next;
                     prefs.edit().putLong("round_due", roundDue).apply();
+                    scheduleRoundAlarm(roundDue);
                     status("非采集时段，等待 " + String.format(Locale.US, "%02d:00", prefs.getInt("active_start_hour", 8)), false);
                     reportProgress("非采集时段 · 等待 " + String.format(Locale.US, "%02d:00", prefs.getInt("active_start_hour", 8)));
                 }
@@ -263,6 +302,7 @@ public class AgentService extends Service {
                         runCollection(plan.text, plan.lookbackHours);
                         if (roundQueue.isEmpty()) {
                             roundActive = false;
+                            releaseCpu();
                             allowScreenSleep();
                             status("整轮采集完成 · " + time(), true);
                             reportProgress("整轮采集完成 · " + loadPlans().stream().filter(p -> p.enabled).count() + "个关键词");
@@ -290,9 +330,11 @@ public class AgentService extends Service {
         immediateRound = false;
         roundActive = true;
         wakeScreen();
+        holdCpu();
         long intervalSeconds = prefs.getLong("collect_interval_seconds", AgentConfig.DEFAULT_COLLECT_INTERVAL_SECONDS);
         roundDue = now + Math.max(300L, intervalSeconds) * 1000L;
         prefs.edit().putLong("round_due", roundDue).putLong("round_started_at", now).apply();
+        scheduleRoundAlarm(roundDue);
         status(label + " · " + roundQueue.size() + " 个关键词", true);
         reportProgress(label + " · " + roundQueue.size() + "个关键词");
     }
@@ -305,6 +347,7 @@ public class AgentService extends Service {
             if (previous > 0L && previous != interval && !roundActive) {
                 roundDue = System.currentTimeMillis() + interval * 1000L;
                 prefs.edit().putLong("round_due", roundDue).putLong("round_started_at", System.currentTimeMillis()).apply();
+                scheduleRoundAlarm(roundDue);
             }
         }
         int startHour = response.optInt("activeStartHour", -1), endHour = response.optInt("activeEndHour", -1);
