@@ -28,7 +28,9 @@ public class StoneAccessibilityService extends AccessibilityService {
         public String cls = "";
         public boolean clickable, selected, videoHint;
         public boolean ownBounds;
+        public boolean hasTapBounds;
         public int left, top, right, bottom;
+        public int tapLeft, tapTop, tapRight, tapBottom;
 
         public boolean contains(String needle) {
             return text.contains(needle) || desc.contains(needle);
@@ -69,7 +71,7 @@ public class StoneAccessibilityService extends AccessibilityService {
         FutureTask<List<Node>> task = new FutureTask<>(() -> {
             List<Node> result = new ArrayList<>();
             AccessibilityNodeInfo root = getRootInActiveWindow();
-            if (root != null) collect(root, result, 0, null, false);
+            if (root != null) collect(root, result, 0, null, false, null);
             return result;
         });
         List<Node> value = onMain(task, new ArrayList<Node>());
@@ -98,7 +100,8 @@ public class StoneAccessibilityService extends AccessibilityService {
         return value == null ? "" : value;
     }
 
-    private void collect(AccessibilityNodeInfo node, List<Node> out, int depth, Rect inherited, boolean inheritedSelected) {
+    private void collect(AccessibilityNodeInfo node, List<Node> out, int depth, Rect inherited,
+                         boolean inheritedSelected, Rect clickableBounds) {
         if (node == null || depth > 55 || out.size() >= 2500) return;
         Rect bounds = new Rect();
         node.getBoundsInScreen(bounds);
@@ -116,10 +119,19 @@ public class StoneAccessibilityService extends AccessibilityService {
         copy.top = effective.top;
         copy.right = effective.right;
         copy.bottom = effective.bottom;
+        Rect nextClickable = clickableBounds;
+        if (ownBounds && node.isClickable()) nextClickable = effective;
+        if (nextClickable != null) {
+            copy.hasTapBounds = true;
+            copy.tapLeft = nextClickable.left;
+            copy.tapTop = nextClickable.top;
+            copy.tapRight = nextClickable.right;
+            copy.tapBottom = nextClickable.bottom;
+        }
         if (!copy.text.isEmpty() || !copy.desc.isEmpty()) out.add(copy);
         for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo child = node.getChild(i);
-            if (child != null) collect(child, out, depth + 1, effective, copy.selected);
+            if (child != null) collect(child, out, depth + 1, effective, copy.selected, nextClickable);
         }
     }
 
@@ -151,6 +163,29 @@ public class StoneAccessibilityService extends AccessibilityService {
         GestureDescription.StrokeDescription stroke =
                 new GestureDescription.StrokeDescription(path, 0, 90);
         return gesture(new GestureDescription.Builder().addStroke(stroke).build());
+    }
+
+    public boolean clickBounds(int left, int top, int right, int bottom) {
+        FutureTask<Boolean> task = new FutureTask<>(() -> {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            return root != null && clickBoundsNode(root, left, top, right, bottom, 0);
+        });
+        Boolean value = onMain(task, false);
+        return Boolean.TRUE.equals(value);
+    }
+
+    private boolean clickBoundsNode(AccessibilityNodeInfo node, int left, int top, int right, int bottom, int depth) {
+        if (node == null || depth > 55) return false;
+        Rect bounds = new Rect();
+        node.getBoundsInScreen(bounds);
+        if (node.isClickable() &&
+                Math.abs(bounds.left - left) <= 8 && Math.abs(bounds.top - top) <= 8 &&
+                Math.abs(bounds.right - right) <= 8 && Math.abs(bounds.bottom - bottom) <= 8 &&
+                node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            if (clickBoundsNode(node.getChild(i), left, top, right, bottom, depth + 1)) return true;
+        }
+        return false;
     }
 
     public boolean swipeUp(int width, int height) {

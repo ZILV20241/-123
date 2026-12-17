@@ -1,0 +1,653 @@
+.zface {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.art:has(.lids) .zgaze {
+  visibility: hidden;
+}
+.pic[data-mood="正常监测"] .earLight {
+  background: radial-gradient(#44ffca36, transparent 70%);
+}
+.pic:is([data-mood="设备离线"], [data-mood="高危预警"], [data-mood="风险关注"])
+  .earLight {
+  background: radial-gradient(#ff912dab, transparent 69%);
+  animation-duration: 1.6s;
+}
+.pic:is([data-mood="正在采集"], [data-mood="分析中"], [data-mood="聆听中"])
+  .earLight {
+  background: radial-gradient(#52ccffb8, transparent 67%);
+  animation-duration: 0.68s;
+}
+.pic[data-mood="危机响应"] .earLight {
+  background: radial-gradient(#ff12249a, transparent 67%);
+  animation-duration: 0.75s;
+}
+.pic[data-mood="危机解除"] .earLight {
+  background: radial-gradient(#57f6a799, transparent 70%);
+}
+.pic[data-mood="正在采集"] .holo i {
+  animation-duration: 1.75s;
+}
+.pic[data-mood="分析中"] .rain {
+  opacity: 0.88;
+}
+.shell .art button.zprojection {
+  position: absolute;
+  left: 19%;
+  top: 51.7%;
+  width: 33%;
+  height: auto;
+  min-height: 0;
+  transform: rotate(-14deg) skewX(-7deg);
+  background: none;
+  border: none;
+  pointer-events: auto;
+  opacity: 0.84;
+  filter: drop-shadow(0 1px 4px #b30525);
+  padding: 0;
+  transition: 0.4s;
+}
+.shell .art .zprojection:hover {
+  opacity: 1;
+  transform: translateY(-12%) rotate(-8deg) scale(1.14);
+}
+.zprojection svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.shell aside .brief button.zcall {
+  display: flex;
+  width: max-content;
+  min-height: 24px;
+  color: #eee;
+  margin: 0 0 10px;
+  background: none;
+  font-size: 13px;
+  padding: 0;
+}
+.shell aside .brief .zcall svg {
+  color: var(--red);
+  width: 15px;
+}
+.shell .brief button.zero {
+  margin-bottom: 6px;
+}
+.zflex,
+.zidentity,
+.zcomposer form,
+.zoptions label,
+.zcase > button,
+.zalert header {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.zoptions,
+.zdesk,
+.zresponse,
+.zcase,
+.zconfirm,
+.zcomposer,
+.zalert,
+.zstageMain,
+.zchart {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  align-content: start;
+}
+.zoptions label {
+  display: flex;
+  cursor: pointer;
+}
+.zoptions {
+  grid-column: 1/-1;
+  border-top: 1px solid var(--edge);
+  padding-top: 14px;
+  margin-top: 8px;
+}
+.zeyebrow,
+.zcase em,
+.zalert .zflex:first-child {
+  color: var(--red);
+  font: 700 13px/1.6 var(--display);
+  letter-spacing: 1.8px;
+}
+.shell .zdesk :is(p, small, b),
+.zstage,
+.zalert {
+  overflow-wrap: anywhere;
+}
+.zdesk p,
+.zstage p,
+.zalert p {
+  line-height: 1.75;
+  margin: 0;
+  white-space: pre-wrap;
+}
+.zdesk small,
+.zstage small,
+.zoptions small,
+.zalert small {
+  color: var(--subtle);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.shell button.zfloat,
+.shell .zalert {
+  position: fixed;
+  z-index: 15;
+  box-shadow: 0 16px 48px #0006;
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  color: var(--ink);
+}
+.shell button.zfloat {
+  right: 19px;
+  bottom: 18px;
+  min-height: 50px;
+  border: 1px solid color-mix(in srgb, var(--red) 53%, var(--edge));
+  border-radius: 36px;
+  gap: 9px;
+  padding: 4px 14px 4px 4px;
+  font-size: 13px;
+}
+.zportrait {
+  background: center 23% / 170% auto url("/artwork/zero-open.webp");
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 1px solid var(--red);
+}
+.zfloat:hover {
+  transform: translateY(-2px);
+}
+.shell:not(.wide) aside ~ .zfloat {
+  display: none;
+}
+.shell .zalert {
+  left: max(16px, var(--pad));
+  bottom: 23px;
+  width: min(370px, calc(100vw - 32px));
+  padding: 18px 21px;
+  border-left: 3px solid var(--red);
+  gap: 10px;
+  border-radius: 5px;
+  background:
+    linear-gradient(118deg, var(--tint), transparent 58%), var(--surface);
+  animation: arrive 0.38s ease-out;
+  font-size: 14px;
+}
+.shell .zalert.urgent {
+  border-color: #ff4758;
+  box-shadow:
+    0 0 0 100vmax #05050955,
+    0 0 48px #fe152644;
+}
+.zalert p {
+  font-size: 14px;
+}
+.zalert .zflex:first-child {
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1.4;
+  letter-spacing: 0.4px;
+}
+.shell dialog[data-kind="assistant"] {
+  width: min(620px, 100vw);
+  background:
+    linear-gradient(140deg, var(--tint), transparent 34%), var(--base);
+  padding-bottom: 0;
+}
+.shell dialog:is([data-kind="assistant"], [data-kind="stage"]) > .title {
+  background: var(--base);
+  z-index: 5;
+  margin-bottom: 14px;
+  padding: 14px 0;
+}
+.shell dialog[data-kind="assistant"] > .title {
+  margin-inline: -26px;
+  padding-inline: 26px;
+}
+.zidentity {
+  flex-wrap: nowrap;
+  gap: 17px;
+}
+.zidentity > div:nth-child(2) {
+  flex: 1;
+}
+.zidentity h2 {
+  margin: 3px 0 4px;
+  font-size: 22px;
+}
+.zheadshot {
+  width: 103px;
+  height: 100px;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+.zheadshot .art {
+  width: 158%;
+  left: 38%;
+  top: -28%;
+  animation: none;
+}
+.zheadshot .pic:after {
+  background: linear-gradient(0deg, #08090d88, transparent 25%);
+}
+.zheadshot .holo,
+.zheadshot .specks,
+.zheadshot .rain {
+  display: none;
+}
+.zstats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--edge);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.zstats button {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  padding: 12px 15px;
+  background: var(--surface);
+  color: var(--ink);
+  min-width: 0;
+  justify-content: start;
+  border: 0;
+  border-radius: 0;
+}
+.zstats strong {
+  font: 700 28px/1.1 var(--display);
+  font-variant-numeric: tabular-nums;
+}
+.zstats button:nth-child(2) strong {
+  color: var(--red);
+}
+.ztabs button {
+  flex: 1;
+  border: 0;
+  background: none;
+  color: var(--subtle);
+  min-height: 42px;
+  border-radius: 2px;
+  font-weight: bold;
+}
+.shell .ztabs button.chosen {
+  color: var(--red);
+  background: var(--tint);
+  box-shadow: inset 0 -2px var(--red);
+}
+.zresponse,
+.zconfirm {
+  padding: 17px 19px;
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  border-radius: 6px;
+  gap: 10px;
+}
+.zconfirm {
+  background: var(--tint);
+  border-left: 2px solid var(--red);
+}
+.zconfirm input {
+  min-width: 100px;
+  flex: 1;
+}
+.zconfirm pre {
+  margin: 0;
+  line-height: 1.6;
+}
+.zresponse progress {
+  width: 100%;
+  accent-color: var(--red);
+}
+.zdesk button {
+  font-size: 14px;
+}
+.zcase {
+  padding: 5px 3px 15px;
+  border-bottom: 1px solid var(--edge);
+  gap: 9px;
+}
+.zcase > button {
+  flex-wrap: nowrap;
+  justify-content: start;
+  gap: 16px;
+  text-align: left;
+  white-space: normal;
+  width: 100%;
+}
+.zcase > button span {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+}
+.zcase em {
+  font: italic 700 23px/1 var(--display);
+}
+.zcase > .zflex {
+  padding-left: 35px;
+}
+.zcase .zflex button,
+.zchips button {
+  font-size: 13px;
+  padding: 4px 10px;
+  min-height: 30px;
+}
+.ztasks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.ztasks > button {
+  justify-content: space-between;
+  min-height: 50px;
+}
+.zcomposer {
+  position: sticky;
+  bottom: 0;
+  background: var(--base);
+  border-top: 1px solid var(--edge);
+  padding: 13px 0;
+  gap: 9px;
+  z-index: 3;
+  margin-top: auto;
+}
+.zcomposer form,
+.zchips {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+}
+.zcomposer input {
+  min-width: 0;
+  flex: 1;
+}
+.zcomposer form button {
+  padding: 0 13px;
+  height: 43px;
+}
+.zcomposer > small {
+  font-size: 11px;
+}
+.zchips {
+  overflow-x: auto;
+  padding-bottom: 3px;
+  scrollbar-width: thin;
+}
+.zdesk {
+  grid-template-columns: 100%;
+  grid-template-rows: auto auto auto auto;
+  align-content: start;
+}
+.zdesk > * {
+  align-self: start;
+}
+.zdesk > .zcomposer {
+  align-self: end;
+}
+.shell dialog[data-kind="stage"] {
+  width: 100vw;
+  height: 100dvh;
+  padding: 0;
+  background: var(--base);
+  border: none;
+}
+.shell dialog[data-kind="stage"] > .title {
+  padding-inline: 3vw;
+  margin: 0;
+}
+.zstage {
+  display: grid;
+  grid-template-columns: 39% 61%;
+  min-height: calc(100dvh - 70px);
+  background: radial-gradient(ellipse at top, var(--tint), transparent 65%);
+}
+.zstageArt {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: #09090d;
+}
+.zstageArt .art {
+  width: max(109%, 66vh);
+  left: 45%;
+}
+.zstageArt > b {
+  position: absolute;
+  left: 9%;
+  bottom: 7%;
+  font: italic 800 46px var(--display);
+  color: #fff;
+}
+.zstageMain {
+  align-content: center;
+  padding: 3vh 5vw 5vh;
+  gap: clamp(16px, 3vh, 42px);
+}
+.zstageMain h1 {
+  font-size: clamp(28px, 3vw, 60px);
+  margin: 0;
+}
+.zstageMain .zstats strong {
+  font-size: clamp(24px, 3vw, 59px);
+}
+.zstageMain p {
+  font-size: clamp(16px, 1.25vw, 25px);
+}
+.zchart button.text {
+  display: grid;
+  grid-template-columns: 24% 1fr 10%;
+  justify-items: start;
+  text-align: left;
+  gap: 9px;
+}
+.zchart i {
+  height: 9px;
+  background: linear-gradient(90deg, var(--hot), var(--red));
+  transform: skew(-14deg);
+}
+.zchart span {
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.zchart b {
+  justify-self: end;
+}
+.zchart {
+  gap: 7px;
+}
+:root[data-skin="2"] .shell dialog > .title {
+  background: var(--surface);
+}
+:root[data-skin="2"] .shell .zstageArt > b {
+  color: white;
+}
+:root[data-skin="2"] .shell .art button.zprojection {
+  background: none;
+}
+@media (max-width: 1100px) {
+  .shell:not(.wide) aside ~ .zfloat {
+    display: flex;
+  }
+  .zstage {
+    grid-template-columns: 35% 65%;
+  }
+  .zstageMain {
+    padding-inline: 3vw;
+  }
+}
+@media (max-width: 830px) {
+  .shell button.zfloat {
+    padding: 3px;
+    right: 10px;
+    bottom: 12px;
+  }
+  .zfloat span + span {
+    display: none;
+  }
+  .shell .zalert {
+    bottom: 69px;
+    left: 16px;
+  }
+  .zstage {
+    grid-template-columns: 100%;
+  }
+  .zstageArt {
+    height: 32vh;
+  }
+  .zstageArt .art {
+    width: max(90%, 43vh);
+    top: -25%;
+  }
+  .zstageArt > b {
+    font-size: 23px;
+  }
+  .zstageMain {
+    padding: 20px 16px 32px;
+  }
+}
+@media (max-width: 620px) {
+  .shell dialog[data-kind="assistant"] {
+    padding-inline: 14px;
+    overflow-x: hidden;
+  }
+  .shell dialog[data-kind="assistant"] > .title {
+    margin-inline: -14px;
+    padding-inline: 14px;
+  }
+  .zidentity {
+    gap: 10px;
+  }
+  .zidentity h2 {
+    font-size: 18px;
+  }
+  .zheadshot {
+    width: 78px;
+    height: 80px;
+  }
+  .zstats button {
+    padding: 11px 7px;
+  }
+  .zstats small {
+    font-size: 12px;
+  }
+  .zstats strong {
+    font-size: 22px;
+  }
+  .zresponse,
+  .zconfirm {
+    padding: 13px;
+  }
+  .ztabs {
+    gap: 2px;
+  }
+  .ztabs button,
+  .ztasks > button {
+    padding: 0 7px;
+    font-size: 13px;
+  }
+  .zdesk .zflex button,
+  .zstage .zflex button {
+    padding-inline: 8px;
+  }
+  .zcase > .zflex {
+    padding-left: 0;
+  }
+  .zcomposer > small {
+    font-size: 10px;
+  }
+  .zchart button.text {
+    font-size: 13px;
+  }
+  .zstageMain .zstats strong {
+    font-size: 21px;
+  }
+}
+
+.shell .art button.ztouch {
+  position: absolute;
+  top: 13%;
+  left: 18%;
+  width: 44%;
+  height: 30%;
+  pointer-events: auto;
+  background: none !important;
+  border: 0;
+  opacity: 0;
+}
+.shell .art button.ztouch:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--red);
+  border-radius: 50%;
+}
+.zdesk .zchips button {
+  flex-shrink: 0;
+}
+.zdesk .zcomposer > .zflex {
+  flex-wrap: nowrap;
+}
+.zdesk .zcomposer > .zflex small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.zdesk .zcomposer > .zflex button {
+  flex: none;
+}
+.shell .zdesk .zconfirm small {
+  color: var(--subtle);
+}
+.shell:has(.zalert.urgent) .art .earLight {
+  background: radial-gradient(#ff1032bf, transparent 72%);
+}
+.zcomposer,
+.zcomposer > .zflex,
+.zcomposer form,
+.zdesk .zcomposer button {
+  min-width: 0;
+}
+.zcomposer {
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+}
+.zcomposer > .zflex small {
+  min-width: 0;
+}
+.zresponse,
+.zconfirm,
+.zdesk,
+.zalert {
+  grid-template-columns: minmax(0, 1fr);
+}
+.zresponse pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 620px) {
+  .shell dialog[data-kind="assistant"] .zdesk .ztabs button {
+    padding-inline: 4px;
+  }
+  .ztasks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ztasks button {
+    white-space: normal;
+  }
+}

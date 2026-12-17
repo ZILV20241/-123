@@ -1,0 +1,6 @@
+node_modules/
+verify-site/
+existing-site/
+dist/
+__pycache__/
+*.pyc

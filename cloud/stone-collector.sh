@@ -68,6 +68,7 @@ blocked_reason() {
 
 select_douyin_video() {
   for x in 285 720 570 410; do
+    probe_ui && grep -q 'package="com.ss.android.ugc.aweme"' "$XML" || return 1
     input tap "$x" 270
     sleep 2
     input keyevent KEYCODE_MEDIA_PAUSE
@@ -154,9 +155,7 @@ collect_xhs() {
   am force-stop com.xingin.xhs
   am start -a android.intent.action.VIEW -d "xhsdiscover://search/result?keyword=$encoded" com.xingin.xhs >/dev/null 2>&1
   sleep 8
-  # Sort by newest first so same-day notes are reachable before older results.
-  input tap 245 380
-  sleep 3
+  # Never tap a fixed coordinate in a mixed notes / shopping feed.
 
   page=1
   platform_start=$item_count
@@ -165,7 +164,14 @@ collect_xhs() {
       log "XHS_DUMP_FAILED page=$page"
       return
     fi
-    reason=$(blocked_reason) && { log "XHS_PAUSED $reason"; return; }
+    reason=$(blocked_reason) && { : > "$WORK/manual-pause"; log "XHS_PAUSED $reason"; return; }
+    if ! grep -q 'package="com.xingin.xhs"' "$XML" ||
+       grep -Eq '(text|content-desc)="(店铺首页|商品详情|加入购物车|立即购买|提交订单|确认支付|店内搜索)"' "$XML" ||
+       ! grep -Eq '(text|content-desc)="(笔记|综合|最新|筛选)"' "$XML"; then
+      : > "$WORK/manual-pause"
+      log "XHS_PAUSED unconfirmed note list"
+      return
+    fi
     tr '<' '\n' < "$XML" | awk -f /data/local/tmp/normalize-ui.awk | awk -f /data/local/tmp/parse-xhs.awk | iconv -f UTF-8 -t UTF-8 -c > "$PARSED"
     before=$item_count
     remaining=$((PER_PLATFORM-(item_count-platform_start)))
@@ -202,7 +208,7 @@ collect_douyin() {
       log "DY_DUMP_FAILED page=$page"
       return
     fi
-    reason=$(blocked_reason) && { log "DY_PAUSED $reason"; return; }
+    reason=$(blocked_reason) && { : > "$WORK/manual-pause"; log "DY_PAUSED $reason"; return; }
     tr '<' '\n' < "$XML" | awk -f /data/local/tmp/normalize-ui.awk | awk -f /data/local/tmp/parse-dy.awk | iconv -f UTF-8 -t UTF-8 -c > "$PARSED"
     before=$item_count
     remaining=$((PER_PLATFORM-(item_count-platform_start)))
@@ -220,6 +226,14 @@ collect_douyin() {
 }
 
 run_cycle() {
+  if [ -f "$WORK/manual-pause" ] || [ -f "$WORK/platform-pause" ]; then
+    log "CYCLE_PAUSED awaiting authorization"
+    return
+  fi
+  if [ -s "$OUTPUT" ] && [ "$(sha256sum "$OUTPUT" | awk '{print $1}')" != "$(cat /data/local/tmp/stone-radar-agent.sha 2>/dev/null)" ]; then
+    log "CYCLE_PAUSED pending upload"
+    return
+  fi
   if dumpsys window policy 2>/dev/null | grep -q 'showing=true'; then
     input keyevent KEYCODE_WAKEUP
     wm dismiss-keyguard >/dev/null 2>&1
@@ -260,7 +274,7 @@ run_cycle() {
   item_count=0
 
   collect_xhs "$encoded"
-  collect_douyin "$encoded"
+  if [ ! -f "$WORK/manual-pause" ]; then collect_douyin "$encoded"; fi
 
   if [ "$item_count" -gt 0 ]; then
     printf '\n]\n' >> "$TEMP_OUTPUT"
@@ -273,6 +287,7 @@ run_cycle() {
   fi
 
   rm -f "$PARSED"
+  [ -f "$WORK/manual-pause" ] && return
   printf '%s\n' "$((cycle+1))" > "$CYCLE_FILE"
   am force-stop com.xingin.xhs
 }

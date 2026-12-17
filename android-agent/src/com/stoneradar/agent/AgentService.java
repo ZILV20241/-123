@@ -1,5 +1,6 @@
 package com.stoneradar.agent;
 
+import android.app.AlarmManager;
 import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -40,11 +41,18 @@ public class AgentService extends Service {
     private static final String TAG = "StoneRadar";
     private static final String CHANNEL = "stone_radar_agent";
     private static final int NOTIFICATION_ID = 20261216;
+    private static final int ROUND_ALARM_ID = 20261217;
+    private static final String ACTION_ROUND_DUE = "com.stoneradar.agent.ROUND_DUE";
     private static final Pattern NUMERIC = Pattern.compile("^[0-9]+(\\.[0-9]+)?万?$");
     private static final Pattern MINUTES_AGO = Pattern.compile("^([0-9]+)分钟前$");
     private static final Pattern HOURS_AGO = Pattern.compile("^([0-9]+)小时前$");
     private static final Pattern DY_DATE = Pattern.compile("^[0-9]+[.:-][0-9]+$");
-    private static final String[] XHS_CHROME = {"搜索", "进店", "全部", "用户", "商品", "问一问", "直播中"};
+    private static final String[] XHS_CHROME = {
+            "搜索", "进店", "全部", "用户", "商品", "问一问", "直播中",
+            "搜索范围", "位置距离", "筛选", "综合", "最新", "地点", "附近",
+            "相关搜索", "猜你想搜", "历史记录", "大家都在搜", "返回", "取消", "确定", "清空",
+            "发布时间", "最新发布", "综合排序", "最新笔记"
+    };
 
     private SharedPreferences prefs;
     private NotificationManager notifications;
@@ -101,6 +109,12 @@ public class AgentService extends Service {
         blockedUntil = prefs.getLong("blocked_until", 0L);
         blockReason = prefs.getString("block_reason", "");
         roundDue = prefs.getLong("round_due", 0L);
+        if (roundDue <= 0L) {
+            long lastStarted = prefs.getLong("round_started_at", 0L);
+            long intervalSeconds = prefs.getLong("collect_interval_seconds", AgentConfig.DEFAULT_COLLECT_INTERVAL_SECONDS);
+            if (lastStarted > 0L) roundDue = lastStarted + Math.max(300L, intervalSeconds) * 1000L;
+        }
+        scheduleRoundAlarm(roundDue);
         notifications = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         createChannel();
         startForeground(NOTIFICATION_ID, notification("正在启动采集服务"));
@@ -110,6 +124,12 @@ public class AgentService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_ROUND_DUE.equals(intent.getAction())) {
+            long now = System.currentTimeMillis();
+            roundDue = roundDue > 0L ? Math.min(roundDue, now) : now;
+            wakeScreen();
+            status("定时唤醒 · 准备开始采集", true);
+        }
         startForeground(NOTIFICATION_ID, notification(prefs.getString("status", "自动采集运行中")));
         return START_STICKY;
     }
@@ -127,7 +147,6 @@ public class AgentService extends Service {
         PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
         cpuLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "StoneRadar:cpu");
         cpuLock.setReferenceCounted(false);
-        cpuLock.acquire();
         screenLock = power.newWakeLock(
                 PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
                 "StoneRadar:screen");
@@ -147,6 +166,29 @@ public class AgentService extends Service {
 
     private void wakeScreen() {
         if (screenLock != null && !screenLock.isHeld()) screenLock.acquire();
+    }
+
+    private void holdCpu() {
+        if (cpuLock != null && !cpuLock.isHeld()) cpuLock.acquire();
+    }
+
+    private void releaseCpu() {
+        if (cpuLock != null && cpuLock.isHeld()) cpuLock.release();
+    }
+
+    private void scheduleRoundAlarm(long dueAt) {
+        if (dueAt <= 0L) return;
+        AlarmManager alarms = (AlarmManager) getSystemService(ALARM_SERVICE);
+        if (alarms == null) return;
+        Intent intent = new Intent(this, AgentService.class).setAction(ACTION_ROUND_DUE);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
+        PendingIntent pending = PendingIntent.getService(this, ROUND_ALARM_ID, intent, flags);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, dueAt, pending);
+        } else {
+            alarms.setExact(AlarmManager.RTC_WAKEUP, dueAt, pending);
+        }
     }
 
     private void allowScreenSleep() {
@@ -218,48 +260,36 @@ public class AgentService extends Service {
                     nextCommandPoll = now + 5000L;
                 }
 
-                if (immediateRound && !roundActive && now >= blockedUntil && StoneAccessibilityService.isConnected()) {
-                    immediateRound = false;
-                    roundQueue.clear();
-                    for (KeywordPlan plan : loadPlans()) if (plan.enabled) roundQueue.add(plan);
-                    if (!roundQueue.isEmpty()) {
-                        roundActive = true;
-                        wakeScreen();
-                        long intervalSeconds = prefs.getLong("collect_interval_seconds", AgentConfig.DEFAULT_COLLECT_INTERVAL_SECONDS);
-                        roundDue = now + Math.max(300L, intervalSeconds) * 1000L;
-                        prefs.edit().putLong("round_due", roundDue).apply();
-                        status("立即采集整轮 · " + roundQueue.size() + " 个关键词", true);
-                        reportProgress("立即采集整轮 · " + roundQueue.size() + "个关键词");
-                    }
+                if (immediateRound && !roundActive && now >= blockedUntil) {
+                    wakeScreen();
+                    if (StoneAccessibilityService.isConnected()) beginRound(now, "立即采集整轮");
                 }
                 if (!immediateWord.isEmpty() && now >= blockedUntil && StoneAccessibilityService.isConnected()) {
                     String word = immediateWord;
                     immediateWord = "";
                     KeywordPlan plan = findPlan(word);
                     boolean standalone = !roundActive;
-                    if (standalone) wakeScreen();
+                    if (standalone) {
+                        wakeScreen();
+                        holdCpu();
+                    }
                     runCollection(word, plan == null ? 0 : plan.lookbackHours);
-                    if (standalone) allowScreenSleep();
+                    if (standalone) {
+                        releaseCpu();
+                        allowScreenSleep();
+                    }
                 }
                 if (!roundActive && now >= roundDue && now >= blockedUntil && !withinCollectionWindow(now)) {
                     long next = nextCollectionStart(now);
                     roundDue = next;
                     prefs.edit().putLong("round_due", roundDue).apply();
+                    scheduleRoundAlarm(roundDue);
                     status("非采集时段，等待 " + String.format(Locale.US, "%02d:00", prefs.getInt("active_start_hour", 8)), false);
                     reportProgress("非采集时段 · 等待 " + String.format(Locale.US, "%02d:00", prefs.getInt("active_start_hour", 8)));
                 }
-                if (!roundActive && now >= roundDue && now >= blockedUntil && withinCollectionWindow(now) && StoneAccessibilityService.isConnected()) {
-                    roundQueue.clear();
-                    for (KeywordPlan plan : loadPlans()) if (plan.enabled) roundQueue.add(plan);
-                    if (!roundQueue.isEmpty()) {
-                        roundActive = true;
-                        wakeScreen();
-                        long intervalSeconds = prefs.getLong("collect_interval_seconds", AgentConfig.DEFAULT_COLLECT_INTERVAL_SECONDS);
-                        roundDue = now + Math.max(300L, intervalSeconds) * 1000L;
-                        prefs.edit().putLong("round_due", roundDue).apply();
-                        status("开始新一轮采集 · " + roundQueue.size() + " 个关键词", true);
-                        reportProgress("开始新一轮 · " + roundQueue.size() + "个关键词");
-                    }
+                if (!roundActive && now >= roundDue && now >= blockedUntil && withinCollectionWindow(now)) {
+                    wakeScreen();
+                    if (StoneAccessibilityService.isConnected()) beginRound(now, "开始新一轮采集");
                 }
                 if (roundActive && now >= blockedUntil) {
                     if (!withinCollectionWindow(now)) {
@@ -272,6 +302,7 @@ public class AgentService extends Service {
                         runCollection(plan.text, plan.lookbackHours);
                         if (roundQueue.isEmpty()) {
                             roundActive = false;
+                            releaseCpu();
                             allowScreenSleep();
                             status("整轮采集完成 · " + time(), true);
                             reportProgress("整轮采集完成 · " + loadPlans().stream().filter(p -> p.enabled).count() + "个关键词");
@@ -289,6 +320,25 @@ public class AgentService extends Service {
         }
     }
 
+    private void beginRound(long now, String label) {
+        roundQueue.clear();
+        for (KeywordPlan plan : loadPlans()) if (plan.enabled) roundQueue.add(plan);
+        if (roundQueue.isEmpty()) {
+            allowScreenSleep();
+            return;
+        }
+        immediateRound = false;
+        roundActive = true;
+        wakeScreen();
+        holdCpu();
+        long intervalSeconds = prefs.getLong("collect_interval_seconds", AgentConfig.DEFAULT_COLLECT_INTERVAL_SECONDS);
+        roundDue = now + Math.max(300L, intervalSeconds) * 1000L;
+        prefs.edit().putLong("round_due", roundDue).putLong("round_started_at", now).apply();
+        scheduleRoundAlarm(roundDue);
+        status(label + " · " + roundQueue.size() + " 个关键词", true);
+        reportProgress(label + " · " + roundQueue.size() + "个关键词");
+    }
+
     private void applyConfig(JSONObject response) {
         long interval = response.optLong("collectIntervalSeconds", 0L);
         if (interval >= 300L && interval <= 86400L) {
@@ -296,7 +346,8 @@ public class AgentService extends Service {
             prefs.edit().putLong("collect_interval_seconds", interval).apply();
             if (previous > 0L && previous != interval && !roundActive) {
                 roundDue = System.currentTimeMillis() + interval * 1000L;
-                prefs.edit().putLong("round_due", roundDue).apply();
+                prefs.edit().putLong("round_due", roundDue).putLong("round_started_at", System.currentTimeMillis()).apply();
+                scheduleRoundAlarm(roundDue);
             }
         }
         int startHour = response.optInt("activeStartHour", -1), endHour = response.optInt("activeEndHour", -1);
@@ -513,7 +564,7 @@ public class AgentService extends Service {
     }
 
     private String attemptKey(String key) {
-        return "check_until_" + Integer.toHexString(key.hashCode());
+        return "check_v81_" + Integer.toHexString(key.hashCode());
     }
 
     private boolean recentlyAttempted(String key) {
@@ -621,9 +672,9 @@ public class AgentService extends Service {
         int start = output.length();
         java.util.Set<String> handled = new java.util.HashSet<>();
         java.util.Set<String> seen = loadSeenCards();
-        if (!collectXhsPostList(service, keyword, output, start, lookbackHours, handled, seen, 2, 5, false, false)) return;
+        if (!collectXhsPostList(service, keyword, output, start, lookbackHours, handled, seen, 2, 6, false, false)) return;
         int preliminary = output.length() - start;
-        if (preliminary >= 5) {
+        if (preliminary >= 8) {
             Log.i(TAG, "XHS preliminary results collected=" + preliminary + "; reached per-keyword target");
             reportProgress("采集完成：" + keyword + " · 综合结果" + preliminary + "条");
             collectXhsVideoResults(service, keyword, output, start, lookbackHours, seen);
@@ -635,13 +686,21 @@ public class AgentService extends Service {
         boolean newestSelected = activateXhsLatest(service);
         Log.i(TAG, "XHS latest confirmed=" + newestSelected + " nodes=" + service.snapshot().size());
         if (!newestSelected) {
+            Log.i(TAG, "XHS latest unavailable, reloading search once");
+            launch("com.xingin.xhs", "xhsdiscover://search/result?keyword=" + Uri.encode(keyword));
+            sleep(7500);
+            newestSelected = activateXhsLatest(service);
+            Log.i(TAG, "XHS latest retry confirmed=" + newestSelected +
+                    " nodes=" + service.snapshot().size());
+        }
+        if (!newestSelected) {
             status("未确认小红书“最新”排序，已跳过本轮", true);
             reportProgress("小红书未确认“最新”排序，已跳过");
             collectXhsVideoResults(service, keyword, output, start, lookbackHours, seen);
             return;
         }
-        sleep(3000);
-        if (!collectXhsPostList(service, keyword, output, start, lookbackHours, handled, seen, 5, 5, false, false)) return;
+        sleep(5000);
+        if (!collectXhsPostList(service, keyword, output, start, lookbackHours, handled, seen, 7, 8, false, false)) return;
         collectXhsVideoResults(service, keyword, output, start, lookbackHours, seen);
         Log.i(TAG, "XHS collected " + (output.length() - start));
     }
@@ -695,23 +754,49 @@ public class AgentService extends Service {
                     Log.i(TAG, "XHS skip recently checked: " + compact(card.text, 36));
                     continue;
                 }
-                service.tap((card.left + card.right) / 2, (card.top + card.bottom) / 2);
-                sleep(3500);
+                int cardLeft = card.hasTapBounds ? card.tapLeft : card.left;
+                int cardTop = card.hasTapBounds ? card.tapTop : card.top;
+                int cardRight = card.hasTapBounds ? card.tapRight : card.right;
+                int cardBottom = card.hasTapBounds ? card.tapBottom : card.bottom;
+                int visibleTop = Math.max(cardTop, 260);
+                int visibleBottom = Math.min(cardBottom, height() - 140);
+                if (visibleBottom - visibleTop < 120) {
+                    handled.add(card.text);
+                    Log.i(TAG, "XHS card clipped, skip for next scroll: " + compact(card.text, 36));
+                    continue;
+                }
+                int tapX = (cardLeft + cardRight) / 2;
+                int tapY = (visibleTop + visibleBottom) / 2;
+                boolean nativeClicked = service.clickBounds(cardLeft, cardTop, cardRight, cardBottom);
+                boolean nativeOpened = false;
+                if (nativeClicked) {
+                    sleep(1200);
+                    nativeOpened = isXhsDetail(service.snapshot());
+                }
+                Log.i(TAG, "XHS open card: " + compact(card.text, 36) + " native=" + nativeClicked +
+                        " opened=" + nativeOpened + " @" + tapX + "," + tapY);
+                if (!nativeOpened) service.tap(tapX, tapY);
+                sleep(nativeOpened ? 1400 : 3500);
                 int beforeAdd = output.length();
                 List<StoneAccessibilityService.Node> detail = service.snapshot();
                 boolean opened = parseDetail(detail, "xhs", keyword, output, start, lookbackHours, forceVideo || card.videoHint, seenKey);
                 for (int retry = 0; !opened && retry < 2; retry++) {
-                    sleep(1500);
+                    int retryY = retry == 0
+                            ? tapY
+                            : (retry == 1 ? Math.max(900, tapY - 180) : Math.min(height() - 140, tapY + 120));
+                    Log.i(TAG, "XHS retry open card: " + compact(card.text, 36) + " @" +
+                            tapX + "," + retryY);
+                    service.tap(tapX, retryY);
+                    sleep(retry == 0 ? 2200 : 2400);
                     detail = service.snapshot();
                     opened = parseDetail(detail, "xhs", keyword, output, start, lookbackHours, forceVideo || card.videoHint, seenKey);
                 }
                 if (opened) {
-                    if (output.length() == beforeAdd) markAttempt(seenKey, 6 * 60L * 60000L);
+                    if (output.length() == beforeAdd) markAttempt(seenKey, 15 * 60L * 60000L);
                     service.back();
                     sleep(2500);
                 } else {
                     Log.i(TAG, "XHS card did not open: " + compact(card.text, 40));
-                    markAttempt(seenKey, 2 * 60L * 60000L);
                 }
                 if (!ensureXhsSearchPage(service, keyword)) return false;
                 if (!"com.xingin.xhs".equals(service.currentPackage())) return true;
@@ -719,7 +804,7 @@ public class AgentService extends Service {
             if (output.length() - start >= limit) break;
             if (!"com.xingin.xhs".equals(service.currentPackage())) break;
             service.swipeUp(width(), height());
-            sleep(3000);
+            sleep(3500);
         }
         return true;
     }
@@ -980,6 +1065,13 @@ public class AgentService extends Service {
         return true;
     }
 
+    private boolean isXhsDetail(List<StoneAccessibilityService.Node> all) {
+        for (StoneAccessibilityService.Node node : all) {
+            if (node.desc.contains("评论框") || node.desc.matches("^点赞\\s+.*")) return true;
+        }
+        return false;
+    }
+
     private boolean looksLikeUiText(String value) {
         return value.matches("^共\\s*[0-9]+\\s*条评论$") || value.equals("广告") || value.equals("立即查看") ||
                 value.equals("了解详情") || value.equals("相关推荐") || value.equals("猜你喜欢");
@@ -991,7 +1083,7 @@ public class AgentService extends Service {
 
     private boolean isPromotionalContent(String title, String body, String author) {
         String value = java.text.Normalizer.normalize(title + " " + body + " " + author, java.text.Normalizer.Form.NFKC);
-        if (Pattern.compile("员工内购|内购指标|限时捡漏|捡漏场|开团|参团|团购价|#?家电团购|代购|返现|领券|到手[💰¥￥]|末班车|最后一波|好价|内购价|折扣还可以叠加|有要的姐妹|还有要的吗|还有需要的嘛|双十二价格|水箱版[：:]?\\s*[0-9]{3,}|上下水[：:]?\\s*[0-9]{3,}|(?:^|\\s)出石头|只用了[0-9]{1,4}多小时|在保.{0,12}功能全正常|大额优惠券|主会场新出|大鹅卷|优惠券").matcher(value).find()) return true;
+        if (Pattern.compile("员工内购|内购指标|限时捡漏|捡漏场|开团|参团|团购价|#?家电团购|代购|返现|领券|到手[💰¥￥]|末班车|最后一波|好价|内购价|折扣还可以叠加|有要的姐妹|还有要的吗|还有需要的嘛|双十二价格|水箱版[：:]?\\s*[0-9]{3,}|上下水[：:]?\\s*[0-9]{3,}|(?:^|\\s)出石头|只用了[0-9]{1,4}多小时|在保.{0,12}功能全正常|大额优惠券|主会场新出|大鹅卷|优惠券|活动价多拍|多拍了几台|有没有想要的|有没有一起拼|一起拼|找人拼单|拼单").matcher(value).find()) return true;
         Matcher matcher = Pattern.compile("到手|补贴|折扣|优惠|国补|便宜|比价|自提|转让|转卖|求带走|出售|闲置|出掉").matcher(value);
         int hits = 0;
         while (matcher.find() && hits < 2) hits++;
@@ -1127,10 +1219,23 @@ public class AgentService extends Service {
         StoneAccessibilityService.Node unknownTime = null;
         for (StoneAccessibilityService.Node titleNode : all) {
             titleNode.videoHint = false;
-            if (titleNode.text.isEmpty() || titleNode.clickable || titleNode.top < 1000 ||
+            if (titleNode.text.isEmpty() || titleNode.clickable || titleNode.top < 700 ||
                     titleNode.right + titleNode.bottom == 0 || handled.contains(titleNode.text)) continue;
+            if (titleNode.bottom < 270 || titleNode.top > height() - 140 ||
+                    titleNode.bottom - titleNode.top < 20) continue;
             String title = titleNode.text;
             if (xhsChrome(title) || isTime(title) || NUMERIC.matcher(title).matches() || title.length() < 4) continue;
+            boolean inSuggestionSection = false;
+            for (StoneAccessibilityService.Node marker : all) {
+                String markerText = marker.text;
+                if ((markerText.contains("大家都在搜") || markerText.contains("猜你想搜") ||
+                        markerText.contains("搜索发现")) &&
+                        marker.top <= titleNode.top && titleNode.top - marker.bottom <= 1400) {
+                    inSuggestionSection = true;
+                    break;
+                }
+            }
+            if (inSuggestionSection) continue;
             int column = (titleNode.left + titleNode.right) / 2 < width() / 2 ? 0 : 1;
             boolean live = false;
             for (StoneAccessibilityService.Node node : all) {
@@ -1438,7 +1543,8 @@ public class AgentService extends Service {
         if (value.isEmpty()) return false;
         if (value.startsWith("刚刚") || value.startsWith("今天") || value.startsWith("昨天") ||
                 MINUTES_AGO.matcher(value).matches() || HOURS_AGO.matcher(value).matches() ||
-                value.matches("^[0-9]+(秒|分钟|小时|天)前$") || value.matches("^[0-9]{1,2}月[0-9]{1,2}日$")) return true;
+                value.matches("^[0-9]+(秒|分钟|小时|天)前$") || value.matches("^[0-9]{1,2}月[0-9]{1,2}日$") ||
+                value.matches("^20[0-9]{2}[-/.][0-9]{1,2}[-/.][0-9]{1,2}$")) return true;
         return DY_DATE.matcher(value).matches();
     }
 

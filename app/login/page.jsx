@@ -59,9 +59,9 @@ export default function LoginPage(){
     <div className="lg-orb lg-orb-two" aria-hidden="true"/>
 
     <header className="lg-header">
-      <a href="/" className="lg-brand" aria-label="舆镜首页">
+      <a href="/" className="lg-brand" aria-label="数研首页">
         <img src="/favicon.svg" alt=""/>
-        <span><strong>舆镜</strong><small>STONE RADAR</small></span>
+        <span><strong>数研</strong><small>STONE RADAR</small></span>
       </a>
       <div className="lg-secure"><ShieldCheck size={15}/>企业级安全访问</div>
     </header>

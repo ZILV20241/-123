@@ -29,7 +29,7 @@ END {
     live_card=0
     for (i=1; i<=n; i++) {
       node_col=(x1[i]+x2[i])/2 < 540 ? 0 : 1
-      if (node_col==col && text[i]=="直播中" && y1[i]>=y1[title_idx]-800 && y1[i]<=y1[title_idx]+40) live_card=1
+      if (node_col==col && text[i] ~ /直播中|店铺|进店|旗舰店|商品|加购|购物车|已售|人付款|券后|¥|￥|立即购买|去购买/ && y1[i]>=y1[title_idx]-800 && y1[i]<=y1[title_idx]+40) live_card=1
     }
     if (live_card) continue
 
